@@ -1,0 +1,334 @@
+import { createInitialMasteryMap } from './mastery';
+import { validateSprintConfig } from './sprint';
+import { isTrickFamilyId, isTrickId } from './trickIds';
+import type {
+  DailyActivityMap,
+  Operation,
+  PersonalBestRecord,
+  PracticeSetup,
+  SessionRecord,
+  SprintConfig,
+  TrickId,
+  TrickMasteryRecord,
+} from './types';
+
+export const MAX_BACKUP_BYTES = 2 * 1024 * 1024;
+
+export interface ExportablePrefs {
+  themeId: string;
+  sound: 'off' | 'subtle' | 'on';
+  reducedMotion: 'auto' | 'on' | 'off';
+  keypad: 'auto' | 'always' | 'never';
+  lastSprintConfig: SprintConfig;
+  lastPracticeSetup: PracticeSetup;
+}
+
+export interface CalxBackupState {
+  meta: { schemaVersion: 1; createdAt: string };
+  prefs: ExportablePrefs;
+  runs: SessionRecord[];
+  pbs: Record<string, PersonalBestRecord>;
+  opStats: Record<Operation, { solved: number; totalMs: number }>;
+  mastery: Record<TrickId, TrickMasteryRecord>;
+  activity: DailyActivityMap;
+}
+
+export interface CalxBackupPayload extends CalxBackupState {
+  schemaVersion: 1;
+  exportedAt: string;
+}
+
+export interface BackupImportSummary {
+  runsCount: number;
+  pbsCount: number;
+  practicedTricksCount: number;
+}
+
+export type BackupParseResult =
+  | { ok: true; payload: CalxBackupPayload; summary: BackupImportSummary }
+  | { ok: false; error: string };
+
+const THEME_IDS = new Set([
+  'paper-slate',
+  'architect-linen',
+  'polar-mint',
+  'obsidian-amber',
+  'midnight-cyan',
+  'graphite-lime',
+]);
+
+function escapeCsvCell(value: string | number | boolean | null | undefined): string {
+  if (value === null || value === undefined) return '';
+  const str = String(value);
+  if (/[",\n\r]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export function serializeRunsCsv(runs: readonly SessionRecord[]): string {
+  const header =
+    'id,startedAt,mode,durationMs,configLabel,solvedCount,avgMs,slowestOp,hintsUsed,reveals,isPB';
+  const rows = runs.map((r) =>
+    [
+      escapeCsvCell(r.id),
+      escapeCsvCell(r.startedAt),
+      escapeCsvCell(r.mode),
+      escapeCsvCell(r.durationMs),
+      escapeCsvCell(r.configLabel),
+      escapeCsvCell(r.solvedCount),
+      escapeCsvCell(r.avgMs),
+      escapeCsvCell(r.slowestOp ?? ''),
+      escapeCsvCell(r.hintsUsed ?? ''),
+      escapeCsvCell(r.reveals ?? ''),
+      escapeCsvCell(r.isPB),
+    ].join(','),
+  );
+  return [header, ...rows].join('\n');
+}
+
+export function createBackupPayload(
+  state: CalxBackupState,
+  exportedAt = new Date().toISOString(),
+): CalxBackupPayload {
+  return {
+    schemaVersion: 1,
+    exportedAt,
+    meta: state.meta,
+    prefs: state.prefs,
+    runs: state.runs,
+    pbs: state.pbs,
+    opStats: state.opStats,
+    mastery: state.mastery,
+    activity: state.activity,
+  };
+}
+
+export function serializeBackupJson(
+  state: CalxBackupState,
+  exportedAt?: string,
+): string {
+  return JSON.stringify(createBackupPayload(state, exportedAt), null, 2);
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isNonNegativeNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+function isDuration(value: unknown): value is 30 | 60 | 120 {
+  return value === 30 || value === 60 || value === 120;
+}
+
+function isOperation(value: unknown): value is Operation {
+  return value === 'add' || value === 'sub' || value === 'mul' || value === 'div';
+}
+
+function isValidScope(value: unknown): value is PracticeSetup['scope'] {
+  if (!isObject(value)) return false;
+  if (value.kind === 'all') return true;
+  if (value.kind === 'family') return isTrickFamilyId(value.familyId);
+  if (value.kind === 'trick') return isTrickId(value.trickId);
+  return false;
+}
+
+function isValidPrefs(value: unknown): value is ExportablePrefs {
+  if (!isObject(value)) return false;
+  if (typeof value.themeId !== 'string' || !THEME_IDS.has(value.themeId)) return false;
+  if (value.sound !== 'off' && value.sound !== 'subtle' && value.sound !== 'on') return false;
+  if (
+    value.reducedMotion !== 'auto' &&
+    value.reducedMotion !== 'on' &&
+    value.reducedMotion !== 'off'
+  ) {
+    return false;
+  }
+  if (value.keypad !== 'auto' && value.keypad !== 'always' && value.keypad !== 'never') {
+    return false;
+  }
+  if (!isObject(value.lastSprintConfig)) return false;
+  if (!isDuration(value.lastSprintConfig.durationSeconds)) return false;
+  if (
+    !Array.isArray(value.lastSprintConfig.operations) ||
+    !value.lastSprintConfig.operations.every(isOperation)
+  ) {
+    return false;
+  }
+  if (!validateSprintConfig(value.lastSprintConfig as unknown as SprintConfig).valid) {
+    return false;
+  }
+  if (!isObject(value.lastPracticeSetup)) return false;
+  if (
+    !isValidScope(value.lastPracticeSetup.scope) ||
+    typeof value.lastPracticeSetup.timed !== 'boolean' ||
+    !isDuration(value.lastPracticeSetup.durationSeconds)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function isValidRun(value: unknown): value is SessionRecord {
+  if (!isObject(value)) return false;
+  if (typeof value.id !== 'string' || value.id.length === 0) return false;
+  if (value.mode !== 'sprint' && value.mode !== 'practice') return false;
+  if (typeof value.startedAt !== 'string' || Number.isNaN(Date.parse(value.startedAt))) {
+    return false;
+  }
+  if (!isNonNegativeNumber(value.durationMs)) return false;
+  if (typeof value.configLabel !== 'string') return false;
+  if (!isNonNegativeNumber(value.solvedCount)) return false;
+  if (!isNonNegativeNumber(value.avgMs)) return false;
+  if (typeof value.isPB !== 'boolean') return false;
+  if (value.scope !== undefined && !isValidScope(value.scope)) return false;
+  if (
+    value.slowestOp !== undefined &&
+    value.slowestOp !== null &&
+    !isOperation(value.slowestOp)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function isValidPB(value: unknown): value is PersonalBestRecord {
+  if (!isObject(value)) return false;
+  return (
+    typeof value.fingerprint === 'string' &&
+    typeof value.configLabel === 'string' &&
+    isDuration(value.durationSeconds) &&
+    isNonNegativeNumber(value.solvedCount) &&
+    isNonNegativeNumber(value.ppm) &&
+    isNonNegativeNumber(value.avgTimeMs) &&
+    typeof value.achievedAt === 'string'
+  );
+}
+
+function isValidOpStats(
+  value: unknown,
+): value is Record<Operation, { solved: number; totalMs: number }> {
+  if (!isObject(value)) return false;
+  for (const op of ['add', 'sub', 'mul', 'div'] as const) {
+    const entry = value[op];
+    if (!isObject(entry)) return false;
+    if (!isNonNegativeNumber(entry.solved) || !isNonNegativeNumber(entry.totalMs)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isValidMasteryRecord(value: unknown): value is TrickMasteryRecord {
+  if (!isObject(value)) return false;
+  if (!isTrickId(value.trickId)) return false;
+  if (!isNonNegativeNumber(value.totalAttempts) || !isNonNegativeNumber(value.cleanAttempts)) {
+    return false;
+  }
+  if (value.ewma !== null && (typeof value.ewma !== 'number' || value.ewma < 0 || value.ewma > 1)) {
+    return false;
+  }
+  if (value.bestMs !== null && !isNonNegativeNumber(value.bestMs)) return false;
+  if (value.meanCleanMs !== null && !isNonNegativeNumber(value.meanCleanMs)) return false;
+  if (value.lastSeenAt !== null && typeof value.lastSeenAt !== 'string') return false;
+  return true;
+}
+
+function isValidActivity(value: unknown): value is DailyActivityMap {
+  if (!isObject(value)) return false;
+  for (const [k, entry] of Object.entries(value)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(k)) return false;
+    if (!isObject(entry)) return false;
+    if (!isNonNegativeNumber(entry.problems) || !isNonNegativeNumber(entry.sessions)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function parseAndValidateBackupJson(
+  rawText: string,
+  byteLength?: number,
+): BackupParseResult {
+  const actualBytes = byteLength ?? rawText.length;
+  if (actualBytes > MAX_BACKUP_BYTES) {
+    return { ok: false, error: 'Backup file exceeds the 2 MB size limit.' };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return { ok: false, error: 'File is not valid JSON.' };
+  }
+
+  if (!isObject(parsed)) {
+    return { ok: false, error: 'Backup root must be a JSON object.' };
+  }
+
+  if (parsed.schemaVersion !== 1) {
+    return {
+      ok: false,
+      error: `Unsupported or missing schemaVersion (${String(parsed.schemaVersion)}). Expected 1.`,
+    };
+  }
+
+  if (!isObject(parsed.meta) || parsed.meta.schemaVersion !== 1 || typeof parsed.meta.createdAt !== 'string') {
+    return { ok: false, error: 'Invalid backup metadata.' };
+  }
+  if (!isValidPrefs(parsed.prefs)) {
+    return { ok: false, error: 'Invalid preferences section in backup.' };
+  }
+  if (!Array.isArray(parsed.runs) || !parsed.runs.every(isValidRun)) {
+    return { ok: false, error: 'Invalid runs list in backup.' };
+  }
+  if (!isObject(parsed.pbs) || !Object.values(parsed.pbs).every(isValidPB)) {
+    return { ok: false, error: 'Invalid personal bests section in backup.' };
+  }
+  if (!isValidOpStats(parsed.opStats)) {
+    return { ok: false, error: 'Invalid operation stats in backup.' };
+  }
+  if (
+    !isObject(parsed.mastery) ||
+    !Object.entries(parsed.mastery).every(([k, rec]) => isTrickId(k) && isValidMasteryRecord(rec))
+  ) {
+    return { ok: false, error: 'Invalid trick mastery records in backup.' };
+  }
+  if (!isValidActivity(parsed.activity)) {
+    return { ok: false, error: 'Invalid daily activity map in backup.' };
+  }
+
+  const mergedMastery = {
+    ...createInitialMasteryMap(),
+    ...(parsed.mastery as Record<TrickId, TrickMasteryRecord>),
+  };
+
+  const payload: CalxBackupPayload = {
+    schemaVersion: 1,
+    exportedAt:
+      typeof parsed.exportedAt === 'string' ? parsed.exportedAt : new Date().toISOString(),
+    meta: { schemaVersion: 1, createdAt: parsed.meta.createdAt },
+    prefs: parsed.prefs,
+    runs: parsed.runs,
+    pbs: parsed.pbs as Record<string, PersonalBestRecord>,
+    opStats: parsed.opStats,
+    mastery: mergedMastery,
+    activity: parsed.activity,
+  };
+
+  const practicedTricksCount = Object.values(mergedMastery).filter(
+    (m) => m.totalAttempts > 0,
+  ).length;
+
+  return {
+    ok: true,
+    payload,
+    summary: {
+      runsCount: payload.runs.length,
+      pbsCount: Object.keys(payload.pbs).length,
+      practicedTricksCount,
+    },
+  };
+}
