@@ -1,5 +1,6 @@
+import { createInitialMasteryMap } from '../engine/mastery';
 import { DEFAULT_SPRINT_CONFIG, validateSprintConfig } from '../engine/sprint';
-import { ALL_TRICK_IDS, isTrickFamilyId, isTrickId } from '../engine/trickIds';
+import { isTrickFamilyId, isTrickId } from '../engine/trickIds';
 import type {
   DailyActivityMap,
   Operation,
@@ -62,22 +63,6 @@ export function createInitialOpStats(): LifetimeOpStats {
     mul: { solved: 0, totalMs: 0 },
     div: { solved: 0, totalMs: 0 },
   };
-}
-
-export function createInitialMasteryMap(): Record<TrickId, TrickMasteryRecord> {
-  const map = {} as Record<TrickId, TrickMasteryRecord>;
-  for (const id of ALL_TRICK_IDS) {
-    map[id] = {
-      trickId: id,
-      totalAttempts: 0,
-      cleanAttempts: 0,
-      ewma: null,
-      bestMs: null,
-      meanCleanMs: null,
-      lastSeenAt: null,
-    };
-  }
-  return map;
 }
 
 export function getDefaultThemeId(): ThemeId {
