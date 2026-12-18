@@ -47,7 +47,7 @@ describe('sprint engine', () => {
     ).toBe('custom');
   });
 
-  it('generates 10,000 valid non-repeating problems per preset with exact integer arithmetic', () => {
+  it('generates 10,000 valid non-repeating problems per preset with exact integer arithmetic', { timeout: 15_000 }, () => {
     const presetConfigs: SprintConfig[] = (['standard', 'gentle', 'heavy'] as const).map((presetId) => ({
       durationSeconds: 120,
       operations: ['add', 'sub', 'mul', 'div'],

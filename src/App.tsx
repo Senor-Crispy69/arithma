@@ -6,6 +6,8 @@ import { ShortcutModal } from './components/ShortcutModal';
 import { TopBar } from './components/TopBar';
 import { useHashRoute, type ScreenId } from './hooks/useHashRoute';
 import { resolveReducedMotion, useOsReducedMotion } from './hooks/useReducedMotion';
+import { LibraryScreen } from './screens/LibraryScreen';
+import { PracticeScreen } from './screens/PracticeScreen';
 import { SprintScreen } from './screens/SprintScreen';
 import type { SoundMode } from './state/storage';
 import { CalxStoreProvider, useCalxStore } from './state/store';
@@ -138,7 +140,13 @@ function StudioShell() {
   ]);
 
   return (
-    <div className="flex min-h-dvh flex-col bg-bg text-text">
+    <div
+      className={
+        activeRun
+          ? 'flex h-dvh max-h-dvh flex-col overflow-hidden bg-bg text-text'
+          : 'flex min-h-dvh flex-col bg-bg text-text'
+      }
+    >
       {!zen && (
         <TopBar
           screen={screen}
@@ -180,7 +188,11 @@ function StudioShell() {
         </div>
       )}
 
-      <main className="flex-1">
+      <main
+        className={
+          activeRun ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'flex-1'
+        }
+      >
         {screen === 'sprint' && (
           <SprintScreen
             zen={zen}
@@ -194,15 +206,21 @@ function StudioShell() {
         )}
 
         {screen === 'library' && (
-          <section className="mx-auto max-w-4xl px-4 py-8 text-sm text-muted">
-            Trick Library screen — coming in Stage 4.
-          </section>
+          <LibraryScreen
+            onPracticeTrick={(setup) => {
+              launchPractice(setup, false);
+              handleNavigate('practice');
+            }}
+          />
         )}
 
         {screen === 'practice' && (
-          <section className="mx-auto max-w-4xl px-4 py-8 text-sm text-muted">
-            Practice screen — coming in Stage 4.
-          </section>
+          <PracticeScreen
+            zen={zen}
+            onExitZen={() => setZen(false)}
+            onRunActiveChange={setActiveRun}
+            onOpenInLibrary={() => handleNavigate('library')}
+          />
         )}
 
         {screen === 'stats' && (

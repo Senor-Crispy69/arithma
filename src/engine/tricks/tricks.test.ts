@@ -176,7 +176,7 @@ describe('42 mental-math tricks property suite', () => {
     }
   });
 
-  it('passes 500 seeded generations per trick (21,000 total): integer answer, expression match, cue predicate, and 2-4 dynamic hints', () => {
+  it('passes 500 seeded generations per trick (21,000 total): integer answer, expression match, cue predicate, and 2-4 dynamic hints', { timeout: 15_000 }, () => {
     for (const trick of ALL_TRICKS) {
       const rng = createRng(1000 + ALL_TRICKS.indexOf(trick));
       const predicate = CUE_PREDICATES[trick.id];

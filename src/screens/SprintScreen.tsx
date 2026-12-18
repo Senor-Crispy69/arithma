@@ -289,11 +289,11 @@ export function SprintScreen({
     return (
       <section
         aria-label="Active Sprint"
-        className={`flex flex-col justify-between ${
+        className={`flex flex-col justify-between overflow-hidden ${
           zen
             ? 'fixed inset-0 z-30 bg-bg'
             : showKeypad
-              ? 'h-[calc(100dvh-3.25rem)] overflow-hidden'
+              ? 'min-h-0 flex-1'
               : 'mx-auto w-full max-w-2xl py-8 px-4'
         }`}
       >
