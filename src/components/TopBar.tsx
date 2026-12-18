@@ -108,7 +108,6 @@ export function TopBar({
             type="button"
             onClick={onCycleTheme}
             title={`Theme: ${theme.name} (T)`}
-            aria-label={`Cycle theme (${theme.name})`}
             className="hidden rounded-md border border-border bg-surface-2 px-2 py-1 text-xs font-medium text-text hover:border-accent sm:inline-flex items-center gap-1.5"
           >
             <span
@@ -116,6 +115,7 @@ export function TopBar({
               style={{ backgroundColor: 'var(--accent)' }}
               aria-hidden="true"
             />
+            <span className="sr-only">Theme: </span>
             <span>{theme.name}</span>
           </button>
 
@@ -124,10 +124,15 @@ export function TopBar({
             onClick={onCycleSound}
             disabled={soundUnavailable}
             title={`${soundLabel} (M)`}
-            aria-label={soundLabel}
             className="rounded-md border border-border bg-surface-2 px-2 py-1 font-mono text-xs text-text hover:border-accent disabled:opacity-50"
           >
-            {soundUnavailable ? 'Mute' : sound === 'off' ? 'Muted' : sound === 'subtle' ? 'Snd:1' : 'Snd:2'}
+            {soundUnavailable
+              ? 'Audio Off'
+              : sound === 'off'
+                ? 'Muted'
+                : sound === 'subtle'
+                  ? 'Sound 1'
+                  : 'Sound 2'}
           </button>
 
           <button

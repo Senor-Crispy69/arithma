@@ -1,0 +1,260 @@
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Page } from '@playwright/test';
+
+function evalSimpleDisplay(expr: string): number {
+  const trimmed = expr.trim();
+  const sq = trimmed.match(/^(\d+)²$/);
+  if (sq) {
+    const n = Number.parseInt(sq[1]!, 10);
+    return n * n;
+  }
+  if (trimmed.includes(' + ')) {
+    return trimmed
+      .split(' + ')
+      .map((s) => Number.parseInt(s.trim(), 10))
+      .reduce((a, b) => a + b, 0);
+  }
+  const m = trimmed.match(/^(\d+)\s*([−×÷])\s*(\d+)$/);
+  if (!m) {
+    throw new Error(`Cannot evaluate display expression: "${expr}"`);
+  }
+  const left = Number.parseInt(m[1]!, 10);
+  const op = m[2]!;
+  const right = Number.parseInt(m[3]!, 10);
+  if (op === '−') return left - right;
+  if (op === '×') return left * right;
+  if (op === '÷') return left / right;
+  throw new Error(`Unsupported op in "${expr}"`);
+}
+
+async function solvePracticeProblem(page: Page) {
+  const expr = (await page.getByTestId('practice-problem-display').textContent()) ?? '';
+  const ans = evalSimpleDisplay(expr);
+  await page.keyboard.type(String(ans));
+}
+
+test.describe('CALX End-to-End Suite', () => {
+  test('1. Seeded 30s Sprint auto-submits via keyboard, sets PB, and routes slowest op to Practice', async ({
+    page,
+  }) => {
+    await page.clock.install();
+    await page.goto('/?seed=42#/sprint');
+
+    await page.getByRole('button', { name: '30s' }).click();
+    await page.keyboard.press('Enter');
+
+    const input = page.getByTestId('answer-input');
+    await expect(input).toBeFocused();
+
+    // Solve 8 problems, spending noticeably longer on × so mul is deterministically slowest
+    let solvedMul = false;
+    for (let i = 0; i < 8; i++) {
+      const expr = (await page.getByTestId('problem-display').textContent()) ?? '';
+      const ans = evalSimpleDisplay(expr);
+      const isMul = expr.includes('×');
+      if (isMul) solvedMul = true;
+      await page.clock.runFor(isMul ? 3500 : 400);
+      await page.keyboard.type(String(ans));
+      await expect(input).toBeFocused();
+    }
+
+    // Expire remaining Sprint clock
+    await page.clock.runFor(31_000);
+
+    await expect(page.getByText(/sprint complete/i)).toBeVisible();
+    await expect(page.getByTestId('new-pb-badge')).toBeVisible();
+    await expect(page.getByTestId('slowest-op-card')).toBeVisible();
+
+    await page.getByRole('button', { name: /drill this/i }).click();
+    await expect(page).toHaveURL(/#\/practice/);
+    if (solvedMul) {
+      await expect(page.getByTestId('mul-family-switcher')).toBeVisible();
+    }
+  });
+
+  test('2. Trick Library browse/sample and Practice hint/reveal/mastery loop', async ({
+    page,
+  }) => {
+    await page.goto('/#/library');
+    await expect(page.getByTestId('trick-card')).toHaveCount(42);
+
+    await page.getByTestId('trick-card').first().click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    await page.getByRole('button', { name: /generate sample/i }).click();
+    await expect(page.getByTestId('library-sample-display')).not.toBeEmpty();
+    await page.keyboard.press('Escape');
+
+    await page.goto('/?seed=99#/practice');
+    await page.getByRole('button', { name: /start practice/i }).click();
+
+    await expect(page.getByTestId('trick-hidden-badge')).toHaveText(/trick hidden until solved/i);
+    await page.keyboard.press('h');
+    await expect(page.getByTestId('practice-hints-list')).toBeVisible();
+
+    await solvePracticeProblem(page);
+    await expect(page.getByTestId('post-solve-flash')).toBeVisible();
+
+    // Reveal problem 2
+    await page.keyboard.press('r');
+    await expect(page.getByTestId('practice-reveal-card')).toBeVisible();
+    await page.getByRole('button', { name: /next problem/i }).click();
+
+    // Solve problem 3 cleanly
+    await solvePracticeProblem(page);
+
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('heading', { name: /practice summary/i })).toBeVisible();
+    await expect(page.getByTestId('mastery-deltas-list')).toBeVisible();
+  });
+
+  test('3. Stats heatmap and JSON Export -> Reset -> Import round-trip', async ({
+    page,
+  }) => {
+    // Complete a quick 2-problem Practice session so real state exists
+    await page.goto('/?seed=123#/practice');
+    await page.getByRole('button', { name: /start practice/i }).click();
+    await solvePracticeProblem(page);
+    await solvePracticeProblem(page);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('heading', { name: /practice summary/i })).toBeVisible();
+
+    await page.goto('/#/stats');
+    await expect(page.getByTestId('calendar-heatmap')).toBeVisible();
+    await expect(page.getByTestId('recent-runs-table')).toBeVisible();
+    await expect(page.getByTestId('kpi-total-solved')).toHaveText('2');
+
+    // Export JSON backup
+    const downloadPromise = page.waitForEvent('download');
+    await page.getByRole('button', { name: /export json/i }).click();
+    const download = await downloadPromise;
+    const backupPath = await download.path();
+    expect(backupPath).toBeTruthy();
+
+    // Two-step Reset Data
+    await page.getByRole('button', { name: /reset data/i }).click();
+    await page
+      .getByRole('button', { name: /permanently clear local history/i })
+      .click();
+    await expect(page.getByTestId('kpi-total-solved')).toHaveText('0');
+
+    // Import JSON backup and confirm restore
+    await page.getByTestId('import-json-input').setInputFiles(backupPath!);
+    await expect(page.getByTestId('import-confirm-card')).toContainText('1 runs');
+    await page.getByRole('button', { name: /confirm restore/i }).click();
+
+    await expect(page.getByTestId('kpi-total-solved')).toHaveText('2');
+    await expect(page.getByTestId('recent-runs-table')).toContainText('Practice');
+  });
+
+  test('5. Reduced motion & Axe WCAG AA audit across all screens in light and dark themes', async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto('/#/sprint');
+
+    const reducedAttr = await page.evaluate(
+      () => document.documentElement.dataset.reducedMotion,
+    );
+    expect(reducedAttr).toBe('true');
+
+    const routes = ['/#/sprint', '/#/library', '/#/practice', '/#/stats'] as const;
+
+    // Light theme (default Studio Paper)
+    for (const route of routes) {
+      await page.goto(route);
+      const results = await new AxeBuilder({ page }).analyze();
+      const severe = results.violations.filter(
+        (v) => v.impact === 'critical' || v.impact === 'serious',
+      );
+      expect(severe, `Axe violations on ${route} (light)`).toEqual([]);
+    }
+
+    // Switch to dark theme (Obsidian Cockpit via T cycling 3 times from paper-slate)
+    await page.goto('/#/sprint');
+    await page.keyboard.press('t');
+    await page.keyboard.press('t');
+    await page.keyboard.press('t');
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.dataset.theme))
+      .toBe('obsidian-amber');
+
+    for (const route of routes) {
+      await page.goto(route);
+      const results = await new AxeBuilder({ page }).analyze();
+      const severe = results.violations.filter(
+        (v) => v.impact === 'critical' || v.impact === 'serious',
+      );
+      expect(severe, `Axe violations on ${route} (dark)`).toEqual([]);
+    }
+  });
+
+  test('6. Offline PWA reload works with zero external network requests', async ({
+    page,
+    context,
+  }) => {
+    const externalRequests: string[] = [];
+    page.on('request', (req) => {
+      const url = req.url();
+      if (
+        !url.startsWith('http://localhost:4173') &&
+        !url.startsWith('data:') &&
+        !url.startsWith('blob:')
+      ) {
+        externalRequests.push(url);
+      }
+    });
+
+    await page.goto('/?seed=7#/sprint');
+    await page.evaluate(async () => {
+      await navigator.serviceWorker.ready;
+    });
+    // Reload once while online so SW controller takes over the client
+    await page.reload();
+    await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
+
+    await context.setOffline(true);
+    await page.reload();
+
+    await expect(page.getByRole('button', { name: /start sprint/i })).toBeVisible();
+    await page.getByRole('button', { name: /start sprint/i }).click();
+
+    const expr = (await page.getByTestId('problem-display').textContent()) ?? '';
+    const ans = evalSimpleDisplay(expr);
+    await page.keyboard.type(String(ans));
+    await expect(page.getByTestId('sprint-solved-count')).toHaveText('1');
+
+    expect(externalRequests).toEqual([]);
+    await context.setOffline(false);
+  });
+});
+
+test.describe('Mobile 375x667 Touch Viewport', () => {
+  test.use({ viewport: { width: 375, height: 667 }, hasTouch: true });
+
+  test('4. Mobile Sprint renders custom keypad with inputmode=none and zero vertical scroll', async ({
+    page,
+  }) => {
+    await page.goto('/?seed=12#/sprint');
+    await page.getByRole('button', { name: /start sprint/i }).click();
+
+    const keypad = page.getByTestId('numeric-keypad');
+    await expect(keypad).toBeVisible();
+
+    const input = page.getByTestId('answer-input');
+    await expect(input).toHaveAttribute('inputmode', 'none');
+    await expect(input).toHaveAttribute('readonly', '');
+
+    const fitsInViewport = await page.evaluate(
+      () => document.documentElement.scrollHeight <= window.innerHeight,
+    );
+    expect(fitsInViewport).toBe(true);
+
+    const expr = (await page.getByTestId('problem-display').textContent()) ?? '';
+    const ans = evalSimpleDisplay(expr);
+    for (const ch of String(ans)) {
+      await keypad.getByRole('button', { name: ch, exact: true }).click();
+    }
+    await expect(page.getByTestId('sprint-solved-count')).toHaveText('1');
+  });
+});
