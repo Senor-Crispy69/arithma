@@ -161,17 +161,37 @@ Each `TrickDefinition` includes:
   - Pressing `Space` or `R` (or tapping `Reveal & Next`) in Practice reveals the full answer, trick title, and all worked steps in an inspectable card; pressing `Space`/`Enter`/typing or clicking `Next Problem` advances (paused on reveal so the user can actually read the full breakdown).
   - Typing the exact integer answer auto-submits immediately with zero input blocking: the next problem appears immediately and accepts keystrokes right away, while a non-blocking **~800ms post-solve flash pill** (persisting subtly as a static badge if `prefers-reduced-motion` is active, without blocking input) displays the just-solved trick's title, solve time, and compact step summary.
 - **Continuous `0–100%` Mastery Formula (`src/engine/mastery.ts`):**
-  - Each Practice attempt records `{ solvedClean: boolean, hintsUsed: number, revealed: boolean, elapsedMs: number }`.
-  - Per-attempt quality score `q ∈ [0, 1]`:
-    - If `revealed`: `q = 0`.
-    - If `hintsUsed > 0`: `q = 0.35 × speedFactor` (capped partial credit; cannot push mastery to 100% without clean unhinted solves).
-    - If clean (`!revealed && hintsUsed === 0`): `speedFactor = clamp(0.4, 1.0, targetMs / Math.max(elapsedMs, targetMs * 0.5))` normalized so solving at or faster than `targetMs` yields `q = 1.0`, solving at `2 × targetMs` yields `q = 0.70`, and slow clean solves floor at `q = 0.45`.
-  - Rolling EWMA quality `ewma = prevEwma * 0.75 + q * 0.25` combined with a confidence ramp `conf = Math.min(1, cleanAttempts / 8)` (so 1 lucky fast solve gives at most `~13%`, reaching `100%` after sustained fast unhinted solves ≥8 reps):
-    `masteryPercent = Math.round(100 * ewma * (0.15 + 0.85 * Math.min(1, totalAttempts / 8)) * (cleanAttempts === 0 ? 0.35 : Math.min(1, 0.3 + 0.7 * (cleanAttempts / 8))))` — cleanly bounded `0..100`, monotonic on clean fast solves, decays gently on reveals/hints, and unit-tested for boundary invariants.
+  - Each Practice attempt records `{ hintsUsed: number, revealed: boolean, elapsedMs: number }`. An attempt is **clean** when `!revealed && hintsUsed === 0`.
+  - `TrickMasteryRecord` = `{ trickId, totalAttempts, cleanAttempts, ewma, bestMs, meanCleanMs, lastSeenAt }` (`ewma` is `null` before the first attempt).
+  - **Speed factor** (linear decay past target, clamped):
+    `speedFactor = clamp(1 − 0.3 × (elapsedMs / targetMs − 1), 0.45, 1.0)`
+    → at or faster than `targetMs`: `1.0`; at `2 × targetMs`: `0.70`; at `≥ 2.83 × targetMs`: floor `0.45`.
+  - **Per-attempt quality** `q ∈ [0, 1]`:
+    - `revealed` → `q = 0`.
+    - `hintsUsed > 0` (not revealed) → `q = 0.35 × speedFactor` (partial credit only).
+    - clean → `q = speedFactor`.
+  - **Rolling quality:** `ewma = (ewma === null) ? q : 0.75 × ewma + 0.25 × q` (seeded with the first attempt, so a perfect streak reaches exactly `1.0`).
+  - **Confidence ramp:** `conf = min(1, cleanAttempts / 8)`.
+  - **Mastery:** `masteryPercent = round(100 × ewma × conf)` (`0` when `ewma === null`).
+  - **Worked invariants (unit-tested):**
+    - 1 clean solve at target → `round(100 × 1.0 × 1/8) = 13%`.
+    - 8 consecutive clean solves at or under target → exactly `100%`.
+    - Hint-only or reveal-only history → `conf = 0` → `0%` (mastery requires clean solves).
+    - A reveal after 100% → `ewma = 0.75` → `75%`; recovering needs further clean solves.
+    - Output always an integer in `0..100`; non-decreasing across consecutive clean at-target solves.
 - **Adaptive Mastery-Weighted Picker:**
   - For family or all-tricks scope, each candidate trick gets weight:
-    `weight = (1.15 - masteryPercent / 100) * recencyMultiplier`
-    where `recencyMultiplier` is `0` for the immediately preceding trick (when pool size > 1, preventing back-to-back trick repeats), `0.5` if seen within the last 3 problems, `1.35` if unseen (`totalAttempts === 0`), and `1.0` otherwise.
+    `weight = (1.15 − masteryPercent / 100) × recencyMultiplier` (minimum base `0.15`, so mastered tricks still recur).
+  - `recencyMultiplier` is evaluated in this precedence order (first match wins):
+    1. `0` — the immediately preceding trick, when pool size > 1 (no back-to-back repeats).
+    2. `1.35` — never attempted (`totalAttempts === 0`).
+    3. `0.5` — seen within the last 3 problems of this session.
+    4. `1.0` — otherwise.
+  - Single-trick scope bypasses the picker. The pick uses `weightedPick(rng, …)` so selection is deterministic under a seed.
+- **Attempt Lifecycle Details:**
+  - A problem's `elapsedMs` runs from when it is shown to the solving keystroke (excluding time on a paused reveal card).
+  - Practice answers use the same auto-submit rule as Sprint (see §5.6). Wrong digits are never "submitted"; the user corrects with `Backspace`/`Clear`.
+  - Timed Practice that expires mid-problem discards the unfinished problem (it is not recorded as an attempt).
 - **Timed vs. Untimed Practice:**
   - **Timed:** `30s`, `60s`, or `120s` countdown. When time expires, transitions to the Practice Run Summary screen and logs the session.
   - **Untimed:** Open-ended elapsed counter with an `End Session` button (`Esc`). Ending a session with `>= 1` attempted problem logs the session and displays the Practice Run Summary; if `0` problems attempted, returns cleanly to Practice setup.
@@ -211,7 +231,7 @@ Each `TrickDefinition` includes:
   - Hides header navigation, footer hints, live score digits, and numerical countdown clock.
   - Retains only a **1px–2px hairline progress bar** across the very top edge (for timed sessions), the centered arithmetic prompt + answer slot, and a subtle corner `Exit Zen (Z)` pill on pointer move/tap.
 - **Keyboard Shortcuts:**
-  - Global (when not typing in a text/search input): `1` Sprint, `2` Trick Library, `3` Practice, `4` Stats, `T` cycle theme, `Z` toggle Zen mode, `M` toggle sound, `?` shortcut cheat-sheet modal.
+  - Global (only outside an active run and when focus is not in a text/search input, since digits are answer keys during runs): `1` Sprint, `2` Trick Library, `3` Practice, `4` Stats, `T` cycle theme, `?` shortcut cheat-sheet modal. `Z` (Zen) and `M` (sound) also work during active runs, because answers are digits only.
   - Active Run: `0–9` & `Backspace` answer entry (works seamlessly without clicking an `<input>` box via global digit capture + synced input), `H` show next hint step (Practice), `R` or `Space` reveal & pause breakdown (Practice), `Esc` end/abort active run (saves if Untimed Practice with ≥1 problem; returns to setup otherwise), `Enter` start/restart run from setup or summary screen.
 - **Accessibility & Reduced Motion:**
   - Honors OS `prefers-reduced-motion: reduce` PLUS an explicit in-app `Reduced Motion` override toggle (`Auto / On / Off`). When active, disables timer bar smooth interpolation/pulses, slide/scale transitions, and animated flashes in favor of instant state updates.
@@ -219,10 +239,99 @@ Each `TrickDefinition` includes:
 - **Phone-Friendly Layout & Custom Numeric Keypad:**
   - On narrow/coarse-pointer viewports (`< 768px` or touch toggle), active Sprint and Practice views suppress the OS virtual keyboard (`inputMode="none"` / read-only display box) and render an ergonomic bottom-docked **3×4 Tactile Numeric Keypad** (`1–9`, `Clear`, `0`, `⌫`, plus compact `Hint` / `Reveal` action row in Practice) so the prompt and keypad fit cleanly inside `100dvh` with zero viewport jumping. Desktop users can also click keypad buttons or type normally on hardware keyboards.
 
+### 5.6 Sprint Run Flow & Answer Input
+- **Setup screen:** duration (`30s` / `60s` / `120s`, default `120s`), operation toggles, range preset (`Standard` / `Gentle` / `Heavy` / `Custom`) with an expandable per-operation range editor, current PB for this exact fingerprint, and a `Start (Enter)` button.
+- **Start:** the clock starts the instant the first problem is shown (no countdown overlay), so the first keystroke is never wasted.
+- **Auto-submit rule (shared by Sprint and Practice):** after every keystroke, `parseInt(buffer) === answer` and `buffer` has no leading zero (unless the answer is `0`) → record the solve, clear the buffer, show the next problem in the same frame. There is no Enter and no wrong-answer penalty. The buffer is capped at `max(6, answerDigits + 2)` characters, and extra digits are ignored so a runaway entry cannot grow without bound.
+- **Live HUD:** remaining time (tabular mono), solved count, and a thin progress bar. All are hidden in Zen mode except the hairline bar.
+- **End:** at `0s` the current unsolved problem is discarded, the run is summarized (§5.1 metrics), PB and daily activity are updated, and the Sprint Summary shows: solved, PPM, avg ms, fastest, per-operation latency bars, **Slowest Operation** card with a `Drill this →` handoff (§5.3), `New PB` badge when applicable, `Restart (Enter)` and `Change setup`.
+- **Abort (`Esc`):** an aborted Sprint is discarded entirely (no run, no PB, no streak credit) and returns to setup.
+- **Timing source:** `performance.now()` deltas, computed inside the UI layer and passed into the pure engine as plain numbers. The countdown display is driven by `requestAnimationFrame` but derived from start-time deltas, so it never drifts when the tab is throttled. If the tab is hidden for the whole remaining duration, the run ends on return with the elapsed-correct result.
+
+### 5.7 Screens, Navigation & Layout
+- **Single-page app, four top-level screens** switched by in-app state (no router dependency), mirrored to the URL hash (`#/sprint`, `#/library`, `#/practice`, `#/stats`) so reload and back/forward land on the same screen:
+  1. **Sprint** — setup → run → summary.
+  2. **Trick Library** — 6 family sections × 7 trick cards. Each card shows the title, `shortFormula`, cue, and mastery ring. It opens a detail panel with the explanation, 2 worked examples, a `Generate sample` button (fresh seeded problem with its hint steps), and `Practice this trick`. There is a client-side text filter by title/cue/formula.
+  3. **Practice** — setup (scope picker: trick / family / all; timed `30/60/120s` or untimed) → run (hidden trick name, hint steps, reveal card, post-solve flash pill, multiplication family pills when entered from `×` handoff) → summary (attempts, clean count, hints used, reveals, avg ms, per-trick mastery deltas `before → after`).
+  4. **Stats** — §5.4.
+- **Chrome:** top bar with the brand mark, screen tabs with keycap hints, theme / sound / Zen / settings controls; footer shortcut hints (hidden in Zen). A **Settings** sheet holds theme, sound, reduced motion (`Auto/On/Off`), keypad mode (`Auto/Always/Never`), and the data actions.
+- **Zero layout shift:** prompt, answer slot and HUD use fixed-height boxes and `font-variant-numeric: tabular-nums` so changing digit widths never move layout.
+
+### 5.8 Persistence Schema (`src/state/storage.ts`)
+| Key | Contents | Bound |
+| :--- | :--- | :--- |
+| `calx.v1.prefs` | `{ themeId, sound: 'off' \| 'subtle' \| 'on', reducedMotion: 'auto' \| 'on' \| 'off', keypad: 'auto' \| 'always' \| 'never', lastSprintConfig, lastPracticeSetup }` | 1 record |
+| `calx.v1.runs` | `SessionRecord[]` (`{ id, mode: 'sprint' \| 'practice', startedAt (ISO), durationMs, configLabel, fingerprint?, scope?, solvedCount, avgMs, perOpAvgMs?, slowestOp?, hintsUsed?, reveals?, isPB }`), newest first | last **500** runs (oldest trimmed) |
+| `calx.v1.pbs` | `Record<fingerprint, PersonalBestRecord>` | unbounded (small) |
+| `calx.v1.opStats` | per-operation lifetime `{ solved, totalMs }` for `+ − × ÷` | 4 records |
+| `calx.v1.mastery` | `Record<TrickId, TrickMasteryRecord>` | 42 records |
+| `calx.v1.activity` | `DailyActivityMap` = `Record<'YYYY-MM-DD', { problems, sessions }>` | last **400** days |
+| `calx.v1.meta` | `{ schemaVersion: 1, createdAt }` | 1 record |
+
+- Reads are `safeParse` + structural validators. A corrupt or invalid key is reset to its default on its own (other keys stay intact) and a one-time non-blocking toast says "Some saved data was unreadable and was reset."
+- Writes are debounced (≤ 250ms) and wrapped in `try/catch`. On `QuotaExceededError` the runs log is trimmed by half and the write retried once. If it still fails, the app keeps working in memory and shows a persistent "Progress is not being saved" banner.
+- Bounded keys keep total footprint well under 1 MB at maximum retention. All derived figures (streaks, KPI totals, chart series) are computed from these keys at render time, not stored.
+
 ---
 
-## 6. What Is Left to the Builder
+## 6. Error Handling & Edge Cases
+
+- **Invalid Sprint config:** Start is disabled with an inline reason when no operation is enabled or any range fails `1 ≤ min ≤ max ≤ 9999`. Division ranges whose divisor range is only `{0}` are impossible because the minimum bound is `1`.
+- **Degenerate ranges:** when range cardinality is 1, anti-repeat is skipped rather than looping forever. Generators use bounded redraw loops (≤ 50 tries) with a deterministic fallback, so they never hang.
+- **Import JSON:** rejects files over 2 MB, invalid JSON, a missing or unknown `schemaVersion`, or failed validation, with a specific error message and no state change. A valid file shows a summary (`N runs, M PBs, K tricks`) and requires confirmation before replacing state.
+- **Date handling:** local dates are always derived through one `toLocalDateKey(date)` helper. Streaks are computed by stepping calendar days (not by 24h arithmetic), so DST transitions never break or double-count a day.
+- **Audio:** the `AudioContext` is created lazily on the first user gesture. If creation fails or the browser blocks it, sound silently stays off, and the toggle shows it is unavailable.
+- **Service worker updates:** `registerType: 'prompt'`. A new version shows an "Update available — reload" pill and never reloads mid-run.
+
+---
+
+## 7. Testing Strategy
+
+- **Engine unit tests (Vitest, `src/engine/**/*.test.ts`):**
+  - `rng`: same seed → identical sequences; `randInt` bounds inclusive; `weightedPick` never selects a zero-weight item.
+  - `sprint`: for each preset and random custom ranges over 10,000 seeded draws, every problem has an integer answer `≥ 0`, operands within range, division has zero remainder and a non-zero divisor, and there are no immediate repeats when cardinality > 1.
+  - `scoring`: fingerprint canonicalization (op order independent, irrelevant ranges omitted), PB comparison rules, slowest-op tie-breaks, streak across month/year boundaries and DST dates.
+  - **Trick property suite (all 42):** for 500 seeded generations each, `answer` is a non-negative integer; recomputing `display` with plain arithmetic equals `answer`; operands satisfy the trick's cue predicate (e.g. same tens digit with ones summing to 10); `hintSteps.length ∈ [2, 4]` and each step mentions at least one generated operand or intermediate. The registry has exactly 42 unique ids, with 7 per family.
+  - `mastery`: all §5.3 worked invariants plus a randomized property test that the result is always an integer in `0..100`.
+  - `export`: CSV escaping (commas/quotes), JSON round-trip export → import → deep-equal state.
+- **Boundary lint:** ESLint `no-restricted-imports` / `no-restricted-globals` on `src/engine/**` runs in CI with `npm run lint`.
+- **Component tests (Vitest + Testing Library, jsdom):** auto-submit on exact answer without Enter, focus kept after solve, hint/reveal sequencing, reset two-step guard, storage corruption recovery.
+- **E2E smoke (Playwright):** load the app, complete a seeded 30s Sprint via typed answers (test hook exposes the seed), see the summary and PB; open the Library and generate a sample; run 3 Practice problems; check Stats renders the heatmap; work offline after first load (service worker).
+- **Gate:** each delivery stage must pass `npm run lint && npm test && npm run build` before the next one starts.
+
+---
+
+## 8. Delivery Stages
+
+| Stage | Scope | Exit criteria |
+| :--- | :--- | :--- |
+| **0. Scaffold** | Vite + React 19 + TS strict + Tailwind v4, ESLint engine boundary, Vitest, Playwright, local fonts, theme tokens | Blank themed shell builds; lint/test/build green |
+| **1. Sprint engine** | `rng`, `types`, `sprint`, `scoring` + tests | Engine property tests pass |
+| **2. Sprint UI** | Setup/run/summary, auto-submit input, HUD, keypad, storage layer for prefs/runs/PBs/activity | Playable Sprint persisted across reloads |
+| **3. Trick engine** | 42 trick definitions + property suite, `mastery` + picker | All 42 pass property suite; mastery invariants pass |
+| **4. Library & Practice UI** | Library browser/detail, Practice setup/run/summary, hint/reveal, handoff from Sprint | Full Practice loop updates mastery |
+| **5. Stats & portability** | KPIs, PBs, SVG chart, heatmap, breakdowns, recent runs, CSV/JSON export/import, reset | Stats reflect seeded fixtures; import/export round-trips |
+| **6. Polish & ship** | 6 tuned themes, audio, Zen, shortcuts modal, reduced motion, PWA, `vercel.json`, E2E smoke, a11y pass | Lighthouse PWA installable; axe shows no serious issues; E2E green |
+
+---
+
+## 9. Acceptance Criteria
+
+1. A user can complete a 120s Standard Sprint using only number keys (no Enter, no mouse). Every correct answer advances within one frame, and focus is never lost.
+2. Every one of the 42 tricks generates problems that match its cue, has integer answers, and has 2–4 number-specific hint steps (proven by the property suite).
+3. Mastery follows §5.3 exactly: 13% after one clean on-target solve, 100% after eight consecutive ones.
+4. Sprint Summary identifies the slowest operation and routes to the mapped Practice family in one click.
+5. Stats shows streaks, PBs, trend chart, 52-week heatmap, per-op and per-trick breakdowns, and the last 25 runs, all derived from local storage only.
+6. Export JSON → Reset → Import JSON restores an identical state.
+7. After the first visit the app loads and is fully usable offline, with no requests to any external origin.
+8. On a 375×667 touch viewport the prompt and custom keypad fit inside `100dvh` with no OS keyboard and no scroll during a run.
+9. With reduced motion active there are no transform/opacity animations, and all 6 themes meet WCAG AA text contrast.
+10. `npm run lint && npm test && npm run build` passes on the final commit.
+
+---
+
+## 10. What Is Left to the Builder
 
 - Exact CSS variable hex tuning within the 6 named theme palettes (provided all meet WCAG AA contrast).
 - Exact visual layout of the brand mark SVG and shortcut cheat-sheet dialog.
-- Exact staged file boundaries and test-runner scripts (to be detailed in the Implementation Plan via `writing-plans` right after spec approval).
+- Exact file boundaries within each delivery stage (§8) and test-runner script names, to be detailed in the Implementation Plan via `writing-plans` right after spec approval.
