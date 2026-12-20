@@ -1,6 +1,6 @@
 export type Operation = 'add' | 'sub' | 'mul' | 'div';
 
-export type SprintDurationSeconds = 30 | 60 | 120;
+export type SprintDurationSeconds = 30 | 60 | 120 | 180 | 300;
 
 export type RangePresetId = 'standard' | 'gentle' | 'heavy' | 'custom';
 
@@ -174,14 +174,181 @@ export interface PracticeSetup {
   durationSeconds: SprintDurationSeconds;
 }
 
+export type ContestDifficulty = 'early' | 'mid' | 'late';
+export type ContestDifficultyFilter = ContestDifficulty | 'mixed';
+
+export type FactoringTopicId =
+  | 'fac-monic-quadratic'
+  | 'fac-nonmonic-quadratic'
+  | 'fac-diff-squares-quartic'
+  | 'fac-sum-diff-cubes'
+  | 'fac-grouping'
+  | 'fac-sfft'
+  | 'fac-sophie-germain';
+
+export type FactoringDurationSeconds = 60 | 120 | 180 | 300;
+
+export type FactoringScope =
+  | { kind: 'all' }
+  | { kind: 'topic'; topicId: FactoringTopicId };
+
+export interface FactoringSetup {
+  scope: FactoringScope;
+  difficulty: ContestDifficultyFilter;
+  timed: boolean;
+  durationSeconds: FactoringDurationSeconds;
+}
+
+export interface FactorExpectation {
+  kind: 'polynomial' | 'integer-product';
+  expandedTarget: string;
+  expectedFactorDegrees: readonly number[];
+  expectedIntegerContent: number;
+  minIntegerFactors?: number;
+}
+
+export interface FactoringTopicMeta {
+  id: FactoringTopicId;
+  title: string;
+  shortIdentity: string;
+  cue: string;
+  symbol: string;
+  targetMs: number;
+}
+
+export interface FactoringProblem {
+  id: string;
+  topicId: FactoringTopicId;
+  topicTitle: string;
+  difficulty: ContestDifficulty;
+  tierBadge: 'Early' | 'Mid' | 'Late';
+  promptDisplay: string;
+  canonicalFactored: string;
+  expectation: FactorExpectation;
+  hintSteps: readonly string[];
+  workedSteps: readonly string[];
+}
+
+export type AmcTopicId =
+  | 'amc-rates-work'
+  | 'amc-mixtures-percents'
+  | 'amc-counting-prob'
+  | 'amc-number-theory'
+  | 'amc-sequences-series'
+  | 'amc-geometry-word';
+
+export type AmcDurationSeconds = 120 | 300 | 600;
+
+export type AmcScope =
+  | { kind: 'all' }
+  | { kind: 'topic'; topicId: AmcTopicId };
+
+export interface AmcSetup {
+  scope: AmcScope;
+  difficulty: ContestDifficultyFilter;
+  timed: boolean;
+  durationSeconds: AmcDurationSeconds;
+}
+
+export interface AmcTopicMeta {
+  id: AmcTopicId;
+  title: string;
+  shortCue: string;
+  description: string;
+  symbol: string;
+  targetMs: number;
+}
+
+export interface AmcProblem {
+  id: string;
+  topicId: AmcTopicId;
+  topicTitle: string;
+  difficulty: ContestDifficulty;
+  tierBadge: 'Q1–10' | 'Q11–18' | 'Q19–25';
+  statement: string;
+  questionPrompt: string;
+  answer: number;
+  hintSteps: readonly string[];
+  workedSteps: readonly string[];
+}
+
+export interface TopicMasteryRecord<Id extends string = string> {
+  topicId: Id;
+  totalAttempts: number;
+  cleanAttempts: number;
+  ewma: number | null;
+  bestMs: number | null;
+  meanCleanMs: number | null;
+  lastSeenAt: string | null;
+}
+
+export type CarryRungId =
+  | 'carry-clean-10'
+  | 'carry-overshoot-2d'
+  | 'carry-tens-3d'
+  | 'carry-double-chain'
+  | 'carry-ripple-nine';
+
+export type CarryScaffoldMode = 'auto' | 'split' | 'ghost' | 'raw';
+export type CarryActiveStage = 'split' | 'ghost' | 'raw';
+export type CarrySplitStrategy = 'anchor-bump' | 'look-ahead';
+export type CarryDurationSeconds = 60 | 120 | 180 | 300;
+
+export type CarryScope =
+  | { kind: 'all' }
+  | { kind: 'rung'; rungId: CarryRungId };
+
+export interface CarrySetup {
+  scope: CarryScope;
+  scaffoldMode: CarryScaffoldMode;
+  strategy: CarrySplitStrategy;
+  timed: boolean;
+  durationSeconds: CarryDurationSeconds;
+}
+
+export interface CarryRungMeta {
+  id: CarryRungId;
+  order: 1 | 2 | 3 | 4 | 5;
+  title: string;
+  shortRule: string;
+  description: string;
+  example: string;
+  targetMs: number;
+}
+
+export interface CarryBeat {
+  label: string;
+  promptEquation: string;
+  answer: number;
+}
+
+export interface CarryProblem {
+  id: string;
+  rungId: CarryRungId;
+  rungTitle: string;
+  left: number;
+  right: number;
+  display: string;
+  answer: number;
+  carryTargets: readonly ('tens' | 'hundreds')[];
+  anchorBeats: readonly CarryBeat[];
+  lookAheadBeats: readonly CarryBeat[];
+  hintSteps: readonly string[];
+  workedSteps: readonly string[];
+}
+
+export type SessionMode = 'sprint' | 'practice' | 'factoring' | 'amc' | 'carry';
+
 export interface SessionRecord {
   id: string;
-  mode: 'sprint' | 'practice';
+  mode: SessionMode;
   startedAt: string;
   durationMs: number;
   configLabel: string;
   fingerprint?: string;
   scope?: PracticeScope;
+  contestDifficulty?: ContestDifficultyFilter;
+  contestTargetLabel?: string;
   solvedCount: number;
   avgMs: number;
   perOpAvgMs?: Partial<Record<Operation, number>>;

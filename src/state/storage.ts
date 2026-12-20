@@ -1,13 +1,42 @@
+import {
+  createInitialAmcMasteryMap,
+  DEFAULT_AMC_SETUP,
+  isAmcTopicId,
+} from '../engine/amc';
+import {
+  createInitialCarryMasteryMap,
+  DEFAULT_CARRY_SETUP,
+  isCarryRungId,
+} from '../engine/carry';
+import {
+  isValidAmcSetup,
+  isValidCarrySetup,
+  isValidFactoringSetup,
+  isValidTopicMasteryRecord,
+} from '../engine/export';
+import {
+  createInitialFactoringMasteryMap,
+  DEFAULT_FACTORING_SETUP,
+  isFactoringTopicId,
+} from '../engine/factoring';
 import { createInitialMasteryMap } from '../engine/mastery';
 import { DEFAULT_SPRINT_CONFIG, validateSprintConfig } from '../engine/sprint';
 import { isTrickFamilyId, isTrickId } from '../engine/trickIds';
 import type {
+  AmcSetup,
+  AmcTopicId,
+  CarryRungId,
+  CarrySetup,
+  ContestDifficultyFilter,
   DailyActivityMap,
+  FactoringSetup,
+  FactoringTopicId,
   Operation,
   PersonalBestRecord,
   PracticeSetup,
   SessionRecord,
   SprintConfig,
+  TopicMasteryRecord,
   TrickId,
   TrickMasteryRecord,
 } from '../engine/types';
@@ -24,6 +53,9 @@ export interface UserPrefs {
   keypad: KeypadMode;
   lastSprintConfig: SprintConfig;
   lastPracticeSetup: PracticeSetup;
+  lastFactoringSetup: FactoringSetup;
+  lastAmcSetup: AmcSetup;
+  lastCarrySetup: CarrySetup;
 }
 
 export type LifetimeOpStats = Record<Operation, { solved: number; totalMs: number }>;
@@ -40,6 +72,9 @@ export interface PersistedState {
   pbs: Record<string, PersonalBestRecord>;
   opStats: LifetimeOpStats;
   mastery: Record<TrickId, TrickMasteryRecord>;
+  factoringMastery: Record<FactoringTopicId, TopicMasteryRecord<FactoringTopicId>>;
+  amcMastery: Record<AmcTopicId, TopicMasteryRecord<AmcTopicId>>;
+  carryMastery: Record<CarryRungId, TopicMasteryRecord<CarryRungId>>;
   activity: DailyActivityMap;
 }
 
@@ -49,6 +84,9 @@ export const STORAGE_KEYS = {
   pbs: 'calx.v1.pbs',
   opStats: 'calx.v1.opStats',
   mastery: 'calx.v1.mastery',
+  factoringMastery: 'calx.v1.factoringMastery',
+  amcMastery: 'calx.v1.amcMastery',
+  carryMastery: 'calx.v1.carryMastery',
   activity: 'calx.v1.activity',
   meta: 'calx.v1.meta',
 } as const;
@@ -93,6 +131,18 @@ export function createDefaultPrefs(): UserPrefs {
       timed: false,
       durationSeconds: 60,
     },
+    lastFactoringSetup: {
+      ...DEFAULT_FACTORING_SETUP,
+      scope: { ...DEFAULT_FACTORING_SETUP.scope },
+    },
+    lastAmcSetup: {
+      ...DEFAULT_AMC_SETUP,
+      scope: { ...DEFAULT_AMC_SETUP.scope },
+    },
+    lastCarrySetup: {
+      ...DEFAULT_CARRY_SETUP,
+      scope: { ...DEFAULT_CARRY_SETUP.scope },
+    },
   };
 }
 
@@ -107,6 +157,9 @@ export function createDefaultState(): PersistedState {
     pbs: {},
     opStats: createInitialOpStats(),
     mastery: createInitialMasteryMap(),
+    factoringMastery: createInitialFactoringMasteryMap(),
+    amcMastery: createInitialAmcMasteryMap(),
+    carryMastery: createInitialCarryMasteryMap(),
     activity: {},
   };
 }
@@ -119,12 +172,16 @@ function isNonNegativeNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0;
 }
 
-function isDurationSeconds(value: unknown): value is 30 | 60 | 120 {
-  return value === 30 || value === 60 || value === 120;
+function isDurationSeconds(value: unknown): value is 30 | 60 | 120 | 180 | 300 {
+  return value === 30 || value === 60 || value === 120 || value === 180 || value === 300;
 }
 
 function isOperation(value: unknown): value is Operation {
   return value === 'add' || value === 'sub' || value === 'mul' || value === 'div';
+}
+
+function isContestDifficultyFilter(value: unknown): value is ContestDifficultyFilter {
+  return value === 'mixed' || value === 'early' || value === 'mid' || value === 'late';
 }
 
 function isPracticeScope(value: unknown): value is PracticeSetup['scope'] {
@@ -146,7 +203,16 @@ function isValidSprintConfig(value: unknown): value is SprintConfig {
   return validateSprintConfig(candidate).valid;
 }
 
-export function validatePrefs(value: unknown): value is UserPrefs {
+type StoredLegacyOrModernPrefs = Omit<
+  UserPrefs,
+  'lastFactoringSetup' | 'lastAmcSetup' | 'lastCarrySetup'
+> & {
+  lastFactoringSetup?: FactoringSetup;
+  lastAmcSetup?: AmcSetup;
+  lastCarrySetup?: CarrySetup;
+};
+
+export function validatePrefs(value: unknown): value is StoredLegacyOrModernPrefs {
   if (!isObject(value)) return false;
   if (!isThemeId(value.themeId)) return false;
   if (value.sound !== 'off' && value.sound !== 'subtle' && value.sound !== 'on') {
@@ -171,13 +237,36 @@ export function validatePrefs(value: unknown): value is UserPrefs {
   ) {
     return false;
   }
+  if (
+    value.lastFactoringSetup !== undefined &&
+    !isValidFactoringSetup(value.lastFactoringSetup)
+  ) {
+    return false;
+  }
+  if (value.lastAmcSetup !== undefined && !isValidAmcSetup(value.lastAmcSetup)) {
+    return false;
+  }
+  if (
+    value.lastCarrySetup !== undefined &&
+    !isValidCarrySetup(value.lastCarrySetup)
+  ) {
+    return false;
+  }
   return true;
 }
 
 export function validateSessionRecord(value: unknown): value is SessionRecord {
   if (!isObject(value)) return false;
   if (typeof value.id !== 'string' || value.id.length === 0) return false;
-  if (value.mode !== 'sprint' && value.mode !== 'practice') return false;
+  if (
+    value.mode !== 'sprint' &&
+    value.mode !== 'practice' &&
+    value.mode !== 'factoring' &&
+    value.mode !== 'amc' &&
+    value.mode !== 'carry'
+  ) {
+    return false;
+  }
   if (typeof value.startedAt !== 'string' || Number.isNaN(Date.parse(value.startedAt))) {
     return false;
   }
@@ -187,6 +276,18 @@ export function validateSessionRecord(value: unknown): value is SessionRecord {
   if (!isNonNegativeNumber(value.avgMs)) return false;
   if (typeof value.isPB !== 'boolean') return false;
   if (value.scope !== undefined && !isPracticeScope(value.scope)) return false;
+  if (
+    value.contestDifficulty !== undefined &&
+    !isContestDifficultyFilter(value.contestDifficulty)
+  ) {
+    return false;
+  }
+  if (
+    value.contestTargetLabel !== undefined &&
+    typeof value.contestTargetLabel !== 'string'
+  ) {
+    return false;
+  }
   if (
     value.slowestOp !== undefined &&
     value.slowestOp !== null &&
@@ -308,8 +409,21 @@ export function loadPersistedState(): {
   const metaRes = safeParseKey(STORAGE_KEYS.meta, validateMeta, () => defaults.meta);
   if (metaRes.corrupted) corrupted = true;
 
-  const prefsRes = safeParseKey(STORAGE_KEYS.prefs, validatePrefs, () => defaults.prefs);
+  const prefsRes = safeParseKey(
+    STORAGE_KEYS.prefs,
+    validatePrefs,
+    () => defaults.prefs,
+  );
   if (prefsRes.corrupted) corrupted = true;
+
+  const hydratedPrefs: UserPrefs = {
+    ...prefsRes.value,
+    lastFactoringSetup:
+      prefsRes.value.lastFactoringSetup ?? defaults.prefs.lastFactoringSetup,
+    lastAmcSetup: prefsRes.value.lastAmcSetup ?? defaults.prefs.lastAmcSetup,
+    lastCarrySetup:
+      prefsRes.value.lastCarrySetup ?? defaults.prefs.lastCarrySetup,
+  };
 
   const runsRes = safeParseKey(
     STORAGE_KEYS.runs,
@@ -337,9 +451,53 @@ export function loadPersistedState(): {
     () => defaults.mastery,
   );
   if (masteryRes.corrupted) corrupted = true;
-
-  // Ensure all 42 trick IDs exist even if stored map was partial
   const mergedMastery = { ...defaults.mastery, ...masteryRes.value };
+
+  const facMasteryRes = safeParseKey(
+    STORAGE_KEYS.factoringMastery,
+    (v): v is Record<FactoringTopicId, TopicMasteryRecord<FactoringTopicId>> =>
+      isObject(v) &&
+      Object.entries(v).every(
+        ([k, rec]) =>
+          isFactoringTopicId(k) && isValidTopicMasteryRecord(rec, isFactoringTopicId),
+      ),
+    () => defaults.factoringMastery,
+  );
+  if (facMasteryRes.corrupted) corrupted = true;
+  const mergedFactoringMastery = {
+    ...defaults.factoringMastery,
+    ...facMasteryRes.value,
+  };
+
+  const amcMasteryRes = safeParseKey(
+    STORAGE_KEYS.amcMastery,
+    (v): v is Record<AmcTopicId, TopicMasteryRecord<AmcTopicId>> =>
+      isObject(v) &&
+      Object.entries(v).every(
+        ([k, rec]) => isAmcTopicId(k) && isValidTopicMasteryRecord(rec, isAmcTopicId),
+      ),
+    () => defaults.amcMastery,
+  );
+  if (amcMasteryRes.corrupted) corrupted = true;
+  const mergedAmcMastery = {
+    ...defaults.amcMastery,
+    ...amcMasteryRes.value,
+  };
+
+  const carryMasteryRes = safeParseKey(
+    STORAGE_KEYS.carryMastery,
+    (v): v is Record<CarryRungId, TopicMasteryRecord<CarryRungId>> =>
+      isObject(v) &&
+      Object.entries(v).every(
+        ([k, rec]) => isCarryRungId(k) && isValidTopicMasteryRecord(rec, isCarryRungId),
+      ),
+    () => defaults.carryMastery,
+  );
+  if (carryMasteryRes.corrupted) corrupted = true;
+  const mergedCarryMastery = {
+    ...defaults.carryMastery,
+    ...carryMasteryRes.value,
+  };
 
   const activityRes = safeParseKey(
     STORAGE_KEYS.activity,
@@ -351,11 +509,14 @@ export function loadPersistedState(): {
   return {
     state: {
       meta: metaRes.value,
-      prefs: prefsRes.value,
+      prefs: hydratedPrefs,
       runs: boundRuns(runsRes.value),
       pbs: pbsRes.value,
       opStats: opRes.value,
       mastery: mergedMastery,
+      factoringMastery: mergedFactoringMastery,
+      amcMastery: mergedAmcMastery,
+      carryMastery: mergedCarryMastery,
       activity: boundActivityMap(activityRes.value),
     },
     corruptedKeysReset: corrupted,
@@ -376,6 +537,12 @@ function writeAllKeys(state: PersistedState): void {
   localStorage.setItem(STORAGE_KEYS.pbs, JSON.stringify(state.pbs));
   localStorage.setItem(STORAGE_KEYS.opStats, JSON.stringify(state.opStats));
   localStorage.setItem(STORAGE_KEYS.mastery, JSON.stringify(state.mastery));
+  localStorage.setItem(
+    STORAGE_KEYS.factoringMastery,
+    JSON.stringify(state.factoringMastery),
+  );
+  localStorage.setItem(STORAGE_KEYS.amcMastery, JSON.stringify(state.amcMastery));
+  localStorage.setItem(STORAGE_KEYS.carryMastery, JSON.stringify(state.carryMastery));
   localStorage.setItem(STORAGE_KEYS.activity, JSON.stringify(boundActivityMap(state.activity)));
 }
 

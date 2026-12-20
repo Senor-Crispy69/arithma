@@ -1,7 +1,7 @@
 export function FooterBar({ activeRun }: { activeRun: boolean }) {
   return (
     <footer className="hidden border-t border-border bg-surface/70 py-2 text-xs text-muted sm:block">
-      <div className="mx-auto flex max-w-5xl items-center justify-between px-6">
+      <div className="flex w-full items-center justify-between stage-px">
         <div className="flex items-center gap-4">
           {activeRun ? (
             <>
@@ -21,7 +21,7 @@ export function FooterBar({ activeRun }: { activeRun: boolean }) {
           ) : (
             <>
               <span>
-                <kbd className="rounded border border-border bg-surface-2 px-1 font-mono text-[11px]">1–4</kbd> screens
+                <kbd className="rounded border border-border bg-surface-2 px-1 font-mono text-[11px]">1–7</kbd> screens
               </span>
               <span>
                 <kbd className="rounded border border-border bg-surface-2 px-1 font-mono text-[11px]">T</kbd> theme

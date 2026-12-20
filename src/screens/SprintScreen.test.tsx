@@ -47,4 +47,26 @@ describe('SprintScreen flow', () => {
 
     expect(screen.getByTestId('sprint-solved-count')).toHaveTextContent('3');
   });
+
+  it('renders Sprint Protocol toolbar durations (30s-300s), ranges drawer, dual marquee, and motion mode pill', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    expect(screen.getByRole('heading', { name: /zero-latency arithmetic/i })).toBeInTheDocument();
+    for (const dur of ['30s', '60s', '120s', '180s', '300s']) {
+      expect(screen.getByRole('button', { name: dur })).toBeInTheDocument();
+    }
+
+    await user.click(screen.getByRole('button', { name: '180s' }));
+    expect(screen.getByRole('button', { name: '180s' })).toHaveAttribute('aria-pressed', 'true');
+
+    const rangesBtn = screen.getByRole('button', { name: /ranges/i });
+    expect(rangesBtn).toHaveAttribute('aria-expanded', 'false');
+    await user.click(rangesBtn);
+    expect(rangesBtn).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: 'gentle' })).toBeInTheDocument();
+
+    expect(screen.getByTestId('sprint-protocol-marquee')).toBeInTheDocument();
+    expect(screen.getByTestId('motion-mode-pill')).toBeInTheDocument();
+  });
 });

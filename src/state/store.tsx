@@ -15,12 +15,16 @@ import {
   toLocalDateKey,
 } from '../engine/scoring';
 import type {
+  AmcTopicId,
+  CarryRungId,
+  FactoringTopicId,
   Operation,
   PersonalBestRecord,
   PracticeSetup,
   SessionRecord,
   SprintConfig,
   SprintSummary,
+  TopicMasteryRecord,
   TrickId,
   TrickMasteryRecord,
 } from '../engine/types';
@@ -60,6 +64,21 @@ type StoreAction =
       type: 'UPDATE_TRICK_MASTERY';
       trickId: TrickId;
       nextRecord: TrickMasteryRecord;
+    }
+  | {
+      type: 'UPDATE_FACTORING_MASTERY';
+      topicId: FactoringTopicId;
+      nextRecord: TopicMasteryRecord<FactoringTopicId>;
+    }
+  | {
+      type: 'UPDATE_AMC_MASTERY';
+      topicId: AmcTopicId;
+      nextRecord: TopicMasteryRecord<AmcTopicId>;
+    }
+  | {
+      type: 'UPDATE_CARRY_MASTERY';
+      rungId: CarryRungId;
+      nextRecord: TopicMasteryRecord<CarryRungId>;
     }
   | {
       type: 'RECORD_PRACTICE_SESSION';
@@ -176,6 +195,42 @@ function storeReducer(state: StoreInternalState, action: StoreAction): StoreInte
         },
       };
     }
+    case 'UPDATE_FACTORING_MASTERY': {
+      return {
+        ...state,
+        persisted: {
+          ...state.persisted,
+          factoringMastery: {
+            ...state.persisted.factoringMastery,
+            [action.topicId]: action.nextRecord,
+          },
+        },
+      };
+    }
+    case 'UPDATE_AMC_MASTERY': {
+      return {
+        ...state,
+        persisted: {
+          ...state.persisted,
+          amcMastery: {
+            ...state.persisted.amcMastery,
+            [action.topicId]: action.nextRecord,
+          },
+        },
+      };
+    }
+    case 'UPDATE_CARRY_MASTERY': {
+      return {
+        ...state,
+        persisted: {
+          ...state.persisted,
+          carryMastery: {
+            ...state.persisted.carryMastery,
+            [action.rungId]: action.nextRecord,
+          },
+        },
+      };
+    }
     case 'RECORD_PRACTICE_SESSION': {
       const { record, dateKey } = action;
       const nextActivity = { ...state.persisted.activity };
@@ -252,6 +307,18 @@ interface CalxStoreContextValue {
     startedAtIso: string,
   ) => { isPB: boolean };
   updateTrickMastery: (trickId: TrickId, nextRecord: TrickMasteryRecord) => void;
+  updateFactoringMastery: (
+    topicId: FactoringTopicId,
+    nextRecord: TopicMasteryRecord<FactoringTopicId>,
+  ) => void;
+  updateAmcMastery: (
+    topicId: AmcTopicId,
+    nextRecord: TopicMasteryRecord<AmcTopicId>,
+  ) => void;
+  updateCarryMastery: (
+    rungId: CarryRungId,
+    nextRecord: TopicMasteryRecord<CarryRungId>,
+  ) => void;
   recordPracticeSession: (record: SessionRecord) => void;
   launchPractice: (setup: PracticeSetup, showMulFamilySwitcher?: boolean) => void;
   clearPracticeLaunch: () => void;
@@ -294,11 +361,14 @@ export function CalxStoreProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  // Immediate sync for runs, PBs, mastery, and activity; debounce only prefs tweaks
+  // Immediate sync for runs, PBs, mastery tables, and activity; debounce only prefs tweaks
   const lastCriticalRef = useRef({
     runs: internal.persisted.runs,
     pbs: internal.persisted.pbs,
     mastery: internal.persisted.mastery,
+    factoringMastery: internal.persisted.factoringMastery,
+    amcMastery: internal.persisted.amcMastery,
+    carryMastery: internal.persisted.carryMastery,
     activity: internal.persisted.activity,
     meta: internal.persisted.meta,
   });
@@ -310,6 +380,9 @@ export function CalxStoreProvider({ children }: { children: ReactNode }) {
       prev.runs !== cur.runs ||
       prev.pbs !== cur.pbs ||
       prev.mastery !== cur.mastery ||
+      prev.factoringMastery !== cur.factoringMastery ||
+      prev.amcMastery !== cur.amcMastery ||
+      prev.carryMastery !== cur.carryMastery ||
       prev.activity !== cur.activity ||
       prev.meta !== cur.meta;
 
@@ -317,6 +390,9 @@ export function CalxStoreProvider({ children }: { children: ReactNode }) {
       runs: cur.runs,
       pbs: cur.pbs,
       mastery: cur.mastery,
+      factoringMastery: cur.factoringMastery,
+      amcMastery: cur.amcMastery,
+      carryMastery: cur.carryMastery,
       activity: cur.activity,
       meta: cur.meta,
     };
@@ -377,6 +453,30 @@ export function CalxStoreProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  const updateFactoringMastery = useCallback(
+    (
+      topicId: FactoringTopicId,
+      nextRecord: TopicMasteryRecord<FactoringTopicId>,
+    ) => {
+      dispatch({ type: 'UPDATE_FACTORING_MASTERY', topicId, nextRecord });
+    },
+    [],
+  );
+
+  const updateAmcMastery = useCallback(
+    (topicId: AmcTopicId, nextRecord: TopicMasteryRecord<AmcTopicId>) => {
+      dispatch({ type: 'UPDATE_AMC_MASTERY', topicId, nextRecord });
+    },
+    [],
+  );
+
+  const updateCarryMastery = useCallback(
+    (rungId: CarryRungId, nextRecord: TopicMasteryRecord<CarryRungId>) => {
+      dispatch({ type: 'UPDATE_CARRY_MASTERY', rungId, nextRecord });
+    },
+    [],
+  );
+
   const recordPracticeSession = useCallback((record: SessionRecord) => {
     const dateKey = toLocalDateKey(new Date(record.startedAt));
     dispatch({ type: 'RECORD_PRACTICE_SESSION', record, dateKey });
@@ -426,6 +526,9 @@ export function CalxStoreProvider({ children }: { children: ReactNode }) {
       updatePrefs,
       recordSprintRun,
       updateTrickMastery,
+      updateFactoringMastery,
+      updateAmcMastery,
+      updateCarryMastery,
       recordPracticeSession,
       launchPractice,
       clearPracticeLaunch,
@@ -441,6 +544,9 @@ export function CalxStoreProvider({ children }: { children: ReactNode }) {
       updatePrefs,
       recordSprintRun,
       updateTrickMastery,
+      updateFactoringMastery,
+      updateAmcMastery,
+      updateCarryMastery,
       recordPracticeSession,
       launchPractice,
       clearPracticeLaunch,

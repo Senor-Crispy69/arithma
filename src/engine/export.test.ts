@@ -105,6 +105,9 @@ describe('export and import engine', () => {
       expect(parsed.payload.runs).toEqual(SAMPLE_STATE.runs);
       expect(parsed.payload.pbs).toEqual(SAMPLE_STATE.pbs);
       expect(parsed.payload.activity).toEqual(SAMPLE_STATE.activity);
+      expect(Object.keys(parsed.payload.factoringMastery)).toHaveLength(7);
+      expect(Object.keys(parsed.payload.amcMastery)).toHaveLength(6);
+      expect(Object.keys(parsed.payload.carryMastery)).toHaveLength(5);
     }
   });
 

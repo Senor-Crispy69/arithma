@@ -47,4 +47,24 @@ describe('PracticeScreen', () => {
     expect(screen.getByText(/practice summary/i)).toBeInTheDocument();
     expect(screen.getByTestId('mastery-deltas-list')).toBeInTheDocument();
   });
+
+  it('renders Practice Protocol toolbar timings, scope drawer, hero, and dual marquees', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    expect(screen.getByRole('heading', { name: /pattern-first mastery/i })).toBeInTheDocument();
+    for (const timing of ['Untimed', '30s', '60s', '120s', '180s', '300s']) {
+      expect(screen.getByRole('button', { name: timing })).toBeInTheDocument();
+    }
+
+    await user.click(screen.getByRole('button', { name: '120s' }));
+    expect(screen.getByRole('button', { name: '120s' })).toHaveAttribute('aria-pressed', 'true');
+
+    await user.click(screen.getByRole('button', { name: 'Family' }));
+    expect(screen.getByRole('button', { name: /target/i })).toHaveAttribute('aria-expanded', 'true');
+    await user.click(screen.getByRole('button', { name: /squaring/i }));
+    expect(screen.getByRole('button', { name: /target/i })).toHaveTextContent(/squaring/i);
+
+    expect(screen.getByTestId('practice-protocol-marquee')).toBeInTheDocument();
+  });
 });

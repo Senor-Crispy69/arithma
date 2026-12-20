@@ -158,7 +158,15 @@ test.describe('CALX End-to-End Suite', () => {
     );
     expect(reducedAttr).toBe('true');
 
-    const routes = ['/#/sprint', '/#/library', '/#/practice', '/#/stats'] as const;
+    const routes = [
+      '/#/sprint',
+      '/#/library',
+      '/#/practice',
+      '/#/carry',
+      '/#/factoring',
+      '/#/amc',
+      '/#/stats',
+    ] as const;
 
     // Light theme (default Studio Paper)
     for (const route of routes) {
@@ -227,6 +235,72 @@ test.describe('CALX End-to-End Suite', () => {
     expect(externalRequests).toEqual([]);
     await context.setOffline(false);
   });
+
+  test('7. Factoring symbolic auto-submit and AMC 10/12 word-problem hint/reveal/summary flows', async ({
+    page,
+  }) => {
+    // Factoring: narrow to Monic Quadratics (Early) and solve deterministically without Enter
+    await page.goto('/?seed=42#/factoring');
+    await page.getByRole('button', { name: 'Early' }).click();
+    await page.getByRole('button', { name: /identity/i }).click();
+    await page.getByRole('button', { name: /monic quadratics/i }).click();
+    await page.getByRole('button', { name: /start factoring/i }).click();
+
+    await page.keyboard.press('h');
+    await expect(page.getByTestId('factoring-hints-list')).toBeVisible();
+
+    // Reveal hint 2 & 3 to read canonical factored expression or solve directly from trinomial x² ± bx ± c
+    await page.keyboard.press('h');
+    await page.keyboard.press('h');
+    const hint3 = (await page.getByTestId('factoring-hints-list').textContent()) ?? '';
+    const matchFactored = hint3.match(/binomials:\s*(.+)\.$/);
+    expect(matchFactored).toBeTruthy();
+
+    await page.keyboard.type(matchFactored![1]!);
+    await expect(page.getByTestId('factoring-solved-count')).toHaveText('1');
+    await expect(page.getByTestId('factoring-post-solve-flash')).toBeVisible();
+
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('heading', { name: /factoring summary/i })).toBeVisible();
+
+    // AMC 10/12: start set, reveal strategy hints, reveal worked solution, solve next via hint, and end set
+    await page.goto('/?seed=55#/amc');
+    await page.getByRole('button', { name: /start amc set/i }).click();
+
+    await expect(page.getByTestId('amc-hidden-badge')).toContainText(
+      /archetype hidden until solved/i,
+    );
+    await page.keyboard.press('h');
+    await expect(page.getByTestId('amc-hints-list')).toBeVisible();
+
+    await page.keyboard.press('r');
+    await expect(page.getByTestId('amc-reveal-card')).toBeVisible();
+    await page.getByRole('button', { name: /next problem/i }).click();
+
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('heading', { name: /amc 10\/12 summary/i })).toBeVisible();
+    await expect(page.getByTestId('amc-mastery-deltas')).toBeVisible();
+
+    // Carry Protocol: Split-Beat micro-step auto-advance without Enter -> Ghost +1 -> Summary
+    await page.goto('/?seed=37#/carry');
+    await page.getByRole('button', { name: /start carry drill/i }).click();
+
+    await expect(page.getByTestId('carry-stage-badge')).toContainText(/split-beat/i);
+    // Solve Beat 1 & Beat 2 by reading active beat equations
+    for (let step = 0; step < 2; step++) {
+      const beatText = (await page.getByTestId('carry-active-beat').textContent()) ?? '';
+      const eqMatch = beatText.match(/(\d+\s*\+\s*\d+)\s*=/);
+      expect(eqMatch).toBeTruthy();
+      const beatAns = evalSimpleDisplay(eqMatch![1]!);
+      await page.keyboard.type(String(beatAns));
+    }
+    await expect(page.getByTestId('carry-solved-count')).toHaveText('1');
+    await expect(page.getByTestId('carry-post-solve-flash')).toBeVisible();
+
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('heading', { name: /carry summary/i })).toBeVisible();
+    await expect(page.getByTestId('carry-mastery-deltas')).toBeVisible();
+  });
 });
 
 test.describe('Mobile 375x667 Touch Viewport', () => {
@@ -256,5 +330,71 @@ test.describe('Mobile 375x667 Touch Viewport', () => {
       await keypad.getByRole('button', { name: ch, exact: true }).click();
     }
     await expect(page.getByTestId('sprint-solved-count')).toHaveText('1');
+  });
+
+  test('8. Mobile Factoring renders AlgebraKeypad with inputmode=none and zero viewport overflow', async ({
+    page,
+  }) => {
+    await page.goto('/?seed=19#/factoring');
+    await page.getByRole('button', { name: /start factoring/i }).click();
+
+    const keypad = page.getByTestId('algebra-keypad');
+    await expect(keypad).toBeVisible();
+
+    const input = page.getByTestId('answer-input');
+    await expect(input).toHaveAttribute('inputmode', 'none');
+    await expect(input).toHaveAttribute('readonly', '');
+
+    const fitsInViewport = await page.evaluate(
+      () =>
+        document.documentElement.scrollHeight <= window.innerHeight &&
+        document.documentElement.scrollWidth <= window.innerWidth,
+    );
+    expect(fitsInViewport).toBe(true);
+
+    await keypad.getByRole('button', { name: '(', exact: true }).click();
+    await keypad.getByRole('button', { name: 'x', exact: true }).click();
+    await keypad.getByRole('button', { name: '+', exact: true }).click();
+    await keypad.getByRole('button', { name: '3', exact: true }).click();
+    await keypad.getByRole('button', { name: ')', exact: true }).click();
+    await expect(input).toHaveValue('(x+3)');
+  });
+
+  test('9. Mobile Carry Split-Beat renders NumericKeypad with inputmode=none and zero viewport overflow', async ({
+    page,
+  }) => {
+    await page.goto('/?seed=37#/carry');
+    await page.getByRole('button', { name: /start carry drill/i }).click();
+
+    const keypad = page.getByTestId('numeric-keypad');
+    await expect(keypad).toBeVisible();
+
+    const input = page.getByTestId('answer-input');
+    await expect(input).toHaveAttribute('inputmode', 'none');
+    await expect(input).toHaveAttribute('readonly', '');
+
+    const fitsInViewport = await page.evaluate(
+      () =>
+        document.documentElement.scrollHeight <= window.innerHeight &&
+        document.documentElement.scrollWidth <= window.innerWidth,
+    );
+    expect(fitsInViewport).toBe(true);
+
+    for (let step = 0; step < 2; step++) {
+      const beatText = (await page.getByTestId('carry-active-beat').textContent()) ?? '';
+      const eqMatch = beatText.match(/(\d+\s*\+\s*\d+)\s*=/);
+      expect(eqMatch).toBeTruthy();
+      const beatAns = evalSimpleDisplay(eqMatch![1]!);
+      for (const ch of String(beatAns)) {
+        await keypad.getByRole('button', { name: ch, exact: true }).click();
+      }
+    }
+    await expect(page.getByTestId('carry-solved-count')).toHaveText('1');
+
+    await page.goto('/#/stats');
+    const statsNoHorizontalOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    );
+    expect(statsNoHorizontalOverflow).toBe(true);
   });
 });

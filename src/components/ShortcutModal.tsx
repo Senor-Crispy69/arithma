@@ -9,7 +9,7 @@ const SHORTCUT_GROUPS = [
   {
     title: 'Global Navigation (Outside Runs)',
     items: [
-      ['1 – 4', 'Switch Sprint, Library, Practice, Stats'],
+      ['1 – 7', 'Switch Sprint, Tricks, Practice, Carry, Factoring, AMC, Stats'],
       ['T', 'Cycle through the 6 light & dark themes'],
       ['?', 'Toggle this shortcuts reference'],
     ],
@@ -19,16 +19,16 @@ const SHORTCUT_GROUPS = [
     items: [
       ['Z', 'Toggle distraction-free Zen mode'],
       ['M', 'Cycle sound mode (Off / Subtle / On)'],
-      ['Esc', 'Abort Sprint, end Untimed Practice, or close dialog'],
+      ['Esc', 'Abort Sprint, end Practice / Factoring / AMC set, or close dialog'],
     ],
   },
   {
-    title: 'Sprint & Practice Controls',
+    title: 'Protocol Run Controls',
     items: [
       ['Enter', 'Start run from setup or restart from summary'],
-      ['0 – 9 / ⌫', 'Type digits (auto-submits immediately on exact match)'],
-      ['H', 'Practice: reveal next hint step (keeps trick name hidden)'],
-      ['R / Space', 'Practice: reveal answer & worked steps, or advance'],
+      ['0 – 9 / x, y', 'Auto-submits immediately on exact arithmetic or factored match'],
+      ['H', 'Practice / Factoring / AMC: reveal next progressive hint step'],
+      ['R / Space', 'Reveal worked derivation & answer, or advance to next problem'],
     ],
   },
 ] as const;

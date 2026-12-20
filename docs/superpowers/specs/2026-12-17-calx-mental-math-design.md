@@ -12,7 +12,7 @@ CALX is a precision mental-math training studio built for speed-arithmetic pract
 1. **Raw reflexive speed** on core arithmetic (`+`, `−`, `×`, `÷`) via high-cadence timed Sprints with instant auto-submission and bottleneck diagnostics.
 2. **Pattern recognition & algorithmic shortcuts** via a curated 42-trick Mental-Math Library and an adaptive Practice drill mode that hides the trick name until solved, offers progressive step hints (`H`), and tracks continuous `0–100%` mastery per trick.
 
-The experience follows a **Tactile Precision Studio** persona (inspired by Monkeytype and Linear): crisp tabular-monospace numerals, razor-thin hairlines, explicit keyboard keycap affordances, zero layout shift, optional synthesized mechanical/chime audio, a distraction-free Zen mode, full reduced-motion support, and a dedicated mobile on-screen keypad so mobile OS keyboards never squash the viewport.
+The experience follows a **Kinetic Monochrome Studio** persona: strictly **black and white only** (no hue anywhere, no grays used as color: state is shown through inversion, weight, outline vs. fill, stripes/dither patterns, and motion). It has crisp tabular-monospace numerals, razor-thin hairlines and explicit keyboard keycap affordances, and an **edge-to-edge layout that uses the entire viewport** on every screen size. It is **maximally animated**: every keystroke, solve, hint, screen change, number and chart moves, and every input gets an instant, unmistakable animated acknowledgement. All of this stays compositor-only, never blocks input, and can be dialed down (see §5.9). It also keeps optional synthesized mechanical/chime audio, a distraction-free Zen mode, full reduced-motion support, and a dedicated mobile on-screen keypad so mobile OS keyboards never squash the viewport.
 
 ---
 
@@ -28,13 +28,15 @@ The experience follows a **Tactile Precision Studio** persona (inspired by Monke
 ### Non-Goals
 - User accounts, cloud databases, leaderboards, or remote telemetry (strictly local-only).
 - Fractional, decimal, or negative-number answers (every generated Sprint and Trick problem yields a non-negative or positive exact integer answer).
-- Heavy UI component libraries or charting packages (all UI primitives and SVG charts/heatmaps are purpose-built and lightweight).
+- Heavy UI component libraries or charting packages (all UI primitives and SVG charts/heatmaps are purpose-built and lightweight). The single exception is the `motion` animation library (§5.9).
 
 ### Anti-Goals (What Would Make This Fail Even If It Technically Works)
 - **Stalling typing flow:** Blocking keystrokes during post-solve transitions, requiring `Enter` on right answers, or losing input focus after a solve.
 - **Trivial or bogus trick generators:** Generating problems that don't actually match the trick's recognition cue (e.g., generating `43 × 27` for a "Same tens digit, ones sum to 10" trick) or producing non-integer divisions.
 - **Mobile viewport breakage:** Letting the iOS/Android virtual keyboard cover the prompt or cause scroll-jumping during a timed run.
-- **Janky motion:** Ignoring `prefers-reduced-motion` or animating layout properties (`width`/`height`/`top`) instead of compositor-friendly transforms/opacity.
+- **Janky motion:** Ignoring `prefers-reduced-motion`, animating layout properties (`width`/`height`/`top`) instead of compositor-friendly transforms/opacity/clip-path, dropping below 60 fps during a run, or letting any animation delay input acceptance by even one frame.
+- **Wasted screen:** A narrow centered column floating in empty margins on large monitors, or content that overflows/scrolls on small ones.
+- **Color creep:** Any hue (green for correct, red for wrong, colored charts). Meaning must survive in pure black and white.
 
 ---
 
@@ -52,7 +54,7 @@ The experience follows a **Tactile Precision Studio** persona (inspired by Monke
 
 | Approach | Summary | Trade-offs | Decision |
 | :--- | :--- | :--- | :--- |
-| **A. Pure Engine + React Context/Reducer Store + CSS-Var Tailwind v4** | Strictly isolated `src/engine/*` pure TS modules; thin `src/state/*` reducer/context synced to versioned `localStorage`; CSS custom properties driving 6 themes. | Zero state-library bloat; clearest boundary between pure math logic and React state; requires writing a clean ~120-line typed storage/reducer layer. | **Selected** (user-approved) |
+| **A. Pure Engine + React Context/Reducer Store + CSS-Var Tailwind v4** | Strictly isolated `src/engine/*` pure TS modules; thin `src/state/*` reducer/context synced to versioned `localStorage`; CSS custom properties driving 2 monochrome themes (ink / paper). | Zero state-library bloat; clearest boundary between pure math logic and React state; requires writing a clean ~120-line typed storage/reducer layer. | **Selected** (user-approved) |
 | **B. Pure Engine + Zustand Persist Middleware** | Same isolated `src/engine/*`, using `zustand/middleware` for persisted store slices. | Slightly less reducer boilerplate, adds an extra runtime dependency and implicit store singletons in UI tests. | Rejected |
 | **C. Event-Sourced Append Log** | Store raw problem-solve events in `localStorage` and recompute PBs, mastery, and streaks dynamically on boot. | Clean audit trail, but unbounded `localStorage` growth over thousands of problems and slower startup hydration. | Rejected |
 
@@ -159,7 +161,7 @@ Each `TrickDefinition` includes:
   - During an unsolved Practice problem, the trick's name and family badge are masked (`Trick hidden until solved`).
   - Pressing `H` (or tapping the Hint button) reveals `hintSteps[0]`, then `hintSteps[1]`, etc. (still keeping the trick title masked until solved or revealed).
   - Pressing `Space` or `R` (or tapping `Reveal & Next`) in Practice reveals the full answer, trick title, and all worked steps in an inspectable card; pressing `Space`/`Enter`/typing or clicking `Next Problem` advances (paused on reveal so the user can actually read the full breakdown).
-  - Typing the exact integer answer auto-submits immediately with zero input blocking: the next problem appears immediately and accepts keystrokes right away, while a non-blocking **~800ms post-solve flash pill** (persisting subtly as a static badge if `prefers-reduced-motion` is active, without blocking input) displays the just-solved trick's title, solve time, and compact step summary.
+  - Typing the exact integer answer auto-submits immediately with zero input blocking: the next problem appears immediately and accepts keystrokes right away, while a non-blocking **~800ms post-solve flash pill** springs in from the solved prompt's position, then shrinks and flies into the session log rail (shown as a static inverted badge when motion is `Still`, never blocking input), displays the just-solved trick's title, solve time, and compact step summary.
 - **Continuous `0–100%` Mastery Formula (`src/engine/mastery.ts`):**
   - Each Practice attempt records `{ hintsUsed: number, revealed: boolean, elapsedMs: number }`. An attempt is **clean** when `!revealed && hintsUsed === 0`.
   - `TrickMasteryRecord` = `{ trickId, totalAttempts, cleanAttempts, ewma, bestMs, meanCleanMs, lastSeenAt }` (`ewma` is `null` before the first attempt).
@@ -200,7 +202,7 @@ Each `TrickDefinition` includes:
 - **Top KPI Row:** Current Daily Streak (days), Longest Streak, Total Problems Solved, Overall Clean/Solve Rate.
 - **Personal Bests Showcase:** Spotlight cards for the 3 canonical Standard-preset durations (`30s`, `60s`, `120s`) showing solved count, PPM, and average ms/problem, plus a collapsible/scrollable table of custom-config PBs.
 - **Progress Chart (Custom Zero-Dep SVG):** Line/area trend chart over recent sessions (toggleable metric: Sprint Problems/Min vs. Avg Solve Speed ms, filterable by Sprint vs. Practice), with accessible data summary & hover/focus tooltips.
-- **52-Week Practice Calendar Heatmap (Custom Zero-Dep SVG):** GitHub-style 7×52 local-date activity grid colored across 5 intensity buckets using current theme tokens, with accessible `<title>` tooltips (`YYYY-MM-DD: N problems`).
+- **52-Week Practice Calendar Heatmap (Custom Zero-Dep SVG):** GitHub-style 7×52 local-date activity grid rendered in pure black/white across 5 intensity buckets (empty outline → sparse dot dither → diagonal hatch → dense crosshatch → solid fill), with a staggered diagonal wave-in on mount, with accessible `<title>` tooltips (`YYYY-MM-DD: N problems`).
 - **Speed Breakdown Panels:**
   - Per-Operation Speed (`+`, `−`, `×`, `÷`): horizontal comparative latency bars + total solved count + quick "Drill" button.
   - Per-Trick Mastery & Speed: grouped by the 6 families showing each trick's `0–100%` progress bar/ring, clean solves, and mean speed, clickable to jump straight into drilling that trick.
@@ -211,16 +213,24 @@ Each `TrickDefinition` includes:
   - `Import JSON`: validates schema before restoring/replacing state with confirmation.
   - `Reset Data`: two-step guarded confirmation ("Click again to permanently clear local history") to prevent accidental wipes.
 
-### 5.5 Themes, Audio, Zen Mode, Shortcuts & Mobile Layout
-- **6 Curated Themes (3 Light + 3 Dark)** implemented via `[data-theme="<id>"]` CSS custom properties (`--bg`, `--surface`, `--surface-2`, `--border`, `--text`, `--muted`, `--accent`, `--accent-fg`, `--success`, `--warn`, `--danger`):
-  - *Light:*
-    1. `paper-slate` (**Studio Paper** — crisp warm-white `#fafafa`, graphite ink, cobalt accent — default light)
-    2. `architect-linen` (**Drafting Linen** — soft alabaster `#f4f1ea`, charcoal ink, terracotta/amber accent)
-    3. `polar-mint` (**Polar Lab** — cool clinical `#f3f7f9`, deep slate ink, emerald-teal accent)
-  - *Dark:*
-    4. `obsidian-amber` (**Obsidian Cockpit** — carbon `#0d0f12`, crisp silver text, phosphor amber accent — default dark, auto-selected if OS prefers dark on first visit)
-    5. `midnight-cyan` (**Midnight Telemetry** — deep navy `#090d16`, ice-white text, electric cyan accent)
-    6. `graphite-lime` (**Terminal Matrix** — matte `#121314`, bone-white text, signal lime accent)
+### 5.5 Monochrome Palette, Audio, Zen Mode, Shortcuts & Mobile Layout
+- **Strict Black & White Palette.** There are exactly two colors, `#000000` and `#ffffff`, and two themes that swap them, via `[data-theme="ink" | "paper"]` setting only `--fg` and `--bg`:
+  1. `ink` (**Ink** — white on pure black). This is the default, and is also chosen on first visit when the OS prefers dark.
+  2. `paper` (**Paper** — black on pure white). Chosen on first visit when the OS prefers light.
+  - **No grays, no alpha tints, no hues.** Secondary/muted text uses smaller size, lighter font weight, letter-spacing or a dotted underline instead of gray. Surfaces are separated by 1px hairlines and inversion (an `--fg`-filled block with `--bg` text), not by tinted panels. Blur, shadow and opacity are allowed only *transiently inside animations* (e.g. a fade), never as a resting state.
+  - **State vocabulary without color:**
+    | Meaning | Monochrome encoding |
+    | :--- | :--- |
+    | Active / selected | Full inversion (solid block) |
+    | Hover / focus | Animated outline draw-on + 2px offset ring |
+    | Correct / solved | Inversion flash + burst (see §5.9) |
+    | Hint used | Dashed outline + `H` glyph stamp |
+    | Revealed | Diagonal-hatch fill behind the answer |
+    | PB / record | Marching-ants border + ★ glyph |
+    | Disabled | Strike-through label + dotted outline |
+    | Danger (reset) | Thick double border + inverted confirm state + shake |
+  - Chart series are told apart by **line style** (solid / dashed / dotted) and **fill pattern** (solid / hatch / dots), never by color. Patterns are defined once as SVG `<pattern>` elements bound to `currentColor`, so they flip with the theme automatically.
+  - Contrast is always 21:1. Theme swap (`T`) plays a full-screen circular **clip-path wipe** from the pointer or keypress origin (inverting the whole UI).
 - **Optional Synthesized Audio (`src/utils/sound.ts`):**
   - Pure Web Audio API synthesizer (zero MP3/WAV files), off or subtle by default (user toggle persisted in top bar & settings, shortcut `M` outside active text or toolbar toggle):
     - Keypress: ultra-short filtered noise/sine tactile click (~12ms)
@@ -231,11 +241,12 @@ Each `TrickDefinition` includes:
   - Hides header navigation, footer hints, live score digits, and numerical countdown clock.
   - Retains only a **1px–2px hairline progress bar** across the very top edge (for timed sessions), the centered arithmetic prompt + answer slot, and a subtle corner `Exit Zen (Z)` pill on pointer move/tap.
 - **Keyboard Shortcuts:**
-  - Global (only outside an active run and when focus is not in a text/search input, since digits are answer keys during runs): `1` Sprint, `2` Trick Library, `3` Practice, `4` Stats, `T` cycle theme, `?` shortcut cheat-sheet modal. `Z` (Zen) and `M` (sound) also work during active runs, because answers are digits only.
+  - Global (only outside an active run and when focus is not in a text/search input, since digits are answer keys during runs): `1` Sprint, `2` Trick Library, `3` Practice, `4` Stats, `T` toggle ink/paper, `?` shortcut cheat-sheet modal. `Z` (Zen) and `M` (sound) also work during active runs, because answers are digits only.
   - Active Run: `0–9` & `Backspace` answer entry (works seamlessly without clicking an `<input>` box via global digit capture + synced input), `H` show next hint step (Practice), `R` or `Space` reveal & pause breakdown (Practice), `Esc` end/abort active run (saves if Untimed Practice with ≥1 problem; returns to setup otherwise), `Enter` start/restart run from setup or summary screen.
 - **Accessibility & Reduced Motion:**
-  - Honors OS `prefers-reduced-motion: reduce` PLUS an explicit in-app `Reduced Motion` override toggle (`Auto / On / Off`). When active, disables timer bar smooth interpolation/pulses, slide/scale transitions, and animated flashes in favor of instant state updates.
-  - Full ARIA live announcements (`aria-live="polite"`) for run completion and hint reveals, visible `:focus-visible` outlines, and WCAG AA contrast across all 6 themes.
+  - Honors OS `prefers-reduced-motion: reduce` PLUS an explicit in-app `Reduced Motion` override toggle (`Auto / On / Off`). When active, it forces motion intensity to `Still` (§5.9): all movement, scale, wipes, particles and shakes are replaced by instant state changes, and feedback is kept through static inversion/outline states that hold for the same duration.
+  - Full ARIA live announcements (`aria-live="polite"`) for run completion and hint reveals, visible `:focus-visible` outlines (always static and visible, even while their draw-on animation runs), and 21:1 contrast in both themes.
+  - Flash-safety: no full-screen inversion strobes faster than 3 per second (WCAG 2.3.1). Rapid solves coalesce full-screen effects into local ones.
 - **Phone-Friendly Layout & Custom Numeric Keypad:**
   - On narrow/coarse-pointer viewports (`< 768px` or touch toggle), active Sprint and Practice views suppress the OS virtual keyboard (`inputMode="none"` / read-only display box) and render an ergonomic bottom-docked **3×4 Tactile Numeric Keypad** (`1–9`, `Clear`, `0`, `⌫`, plus compact `Hint` / `Reveal` action row in Practice) so the prompt and keypad fit cleanly inside `100dvh` with zero viewport jumping. Desktop users can also click keypad buttons or type normally on hardware keyboards.
 
@@ -254,13 +265,22 @@ Each `TrickDefinition` includes:
   2. **Trick Library** — 6 family sections × 7 trick cards. Each card shows the title, `shortFormula`, cue, and mastery ring. It opens a detail panel with the explanation, 2 worked examples, a `Generate sample` button (fresh seeded problem with its hint steps), and `Practice this trick`. There is a client-side text filter by title/cue/formula.
   3. **Practice** — setup (scope picker: trick / family / all; timed `30/60/120s` or untimed) → run (hidden trick name, hint steps, reveal card, post-solve flash pill, multiplication family pills when entered from `×` handoff) → summary (attempts, clean count, hints used, reveals, avg ms, per-trick mastery deltas `before → after`).
   4. **Stats** — §5.4.
-- **Chrome:** top bar with the brand mark, screen tabs with keycap hints, theme / sound / Zen / settings controls; footer shortcut hints (hidden in Zen). A **Settings** sheet holds theme, sound, reduced motion (`Auto/On/Off`), keypad mode (`Auto/Always/Never`), and the data actions.
-- **Zero layout shift:** prompt, answer slot and HUD use fixed-height boxes and `font-variant-numeric: tabular-nums` so changing digit widths never move layout.
+- **Chrome:** a top bar with the brand mark, screen tabs with keycap hints, and ink/paper, sound, Zen and settings controls. The active tab is an inverted block that **slides** between tabs (shared-layout animation). Footer shortcut hints are hidden in Zen. A **Settings** sheet (slides in from the right edge, full height) holds theme, sound, motion intensity (§5.9), reduced motion (`Auto/On/Off`), keypad mode (`Auto/Always/Never`), and the data actions.
+- **Full-Screen Layout (uses the entire viewport):**
+  - The app root is a fixed `100dvw × 100dvh` CSS grid (`grid-template-rows: auto 1fr auto` for top bar / stage / footer). The page itself never scrolls; only designated inner panels (Library grid, Stats sections, Recent Runs) scroll, with `overscroll-behavior: contain`. Safe-area insets (`env(safe-area-inset-*)`) pad notched devices.
+  - **No max-width container.** Every screen fills the stage edge to edge, using fluid sizing (`clamp()` with `vw`/`vh`/container-query units) so that a 4K monitor gets proportionally larger content, not wider margins:
+    - **Run views (Sprint & Practice):** the prompt is the hero. Its numerals scale with `min(18vw, 32vh)` so the equation spans roughly 70–85% of stage width. The answer slot sits directly beneath at the same scale. The HUD (time, solved count) pins to the stage corners. A full-width hairline timer bar runs edge to edge. On wide screens (≥ 1280px), a **live session rail** along the right edge (~22% width) stacks the last solves with their ms times; it collapses below 1280px.
+    - **Setup screens:** a split stage. The left ~60% shows the config controls as large tap targets. The right ~40% is a live preview with a sample problem cycling through the current config and the PB for the current fingerprint.
+    - **Library:** an auto-fill CSS grid (`repeat(auto-fill, minmax(clamp(220px, 18vw, 360px), 1fr))`) of 42 cards with family section headers that stick to the top. The detail panel opens as a full-height right half-stage on desktop and a full-screen sheet on mobile.
+    - **Stats:** a dashboard grid filling the stage (12 columns ≥ 1280px, 6 columns 768–1279px, 1 column below). The KPI row spans full width, and the heatmap stretches to full width with cell size derived from available width (`(width − gaps) / 53`).
+  - **Breakpoints:** `< 480` (phone), `480–767` (large phone / portrait tablet), `768–1279` (tablet / small laptop), `1280–1919` (desktop), `≥ 1920` (large / ultrawide: extra columns and the session rail, not wider gutters). Layout is verified at 360×640, 375×667, 768×1024, 1366×768, 1920×1080, 2560×1440 and 3440×1440, with no horizontal overflow and no dead space greater than one gutter.
+  - Resizes, rotations and panel collapses animate their grid changes (FLIP layout transitions, §5.9) instead of snapping.
+- **Zero layout shift:** prompt, answer slot and HUD use fixed-height boxes and `font-variant-numeric: tabular-nums` so changing digit widths never move layout. Animations move content with transforms only, so they never reflow neighbors.
 
 ### 5.8 Persistence Schema (`src/state/storage.ts`)
 | Key | Contents | Bound |
 | :--- | :--- | :--- |
-| `calx.v1.prefs` | `{ themeId, sound: 'off' \| 'subtle' \| 'on', reducedMotion: 'auto' \| 'on' \| 'off', keypad: 'auto' \| 'always' \| 'never', lastSprintConfig, lastPracticeSetup }` | 1 record |
+| `calx.v1.prefs` | `{ themeId: 'ink' \| 'paper', sound: 'off' \| 'subtle' \| 'on', motion: 'absurd' \| 'full' \| 'calm' \| 'still', reducedMotion: 'auto' \| 'on' \| 'off', keypad: 'auto' \| 'always' \| 'never', lastSprintConfig, lastPracticeSetup }` | 1 record |
 | `calx.v1.runs` | `SessionRecord[]` (`{ id, mode: 'sprint' \| 'practice', startedAt (ISO), durationMs, configLabel, fingerprint?, scope?, solvedCount, avgMs, perOpAvgMs?, slowestOp?, hintsUsed?, reveals?, isPB }`), newest first | last **500** runs (oldest trimmed) |
 | `calx.v1.pbs` | `Record<fingerprint, PersonalBestRecord>` | unbounded (small) |
 | `calx.v1.opStats` | per-operation lifetime `{ solved, totalMs }` for `+ − × ÷` | 4 records |
@@ -271,6 +291,52 @@ Each `TrickDefinition` includes:
 - Reads are `safeParse` + structural validators. A corrupt or invalid key is reset to its default on its own (other keys stay intact) and a one-time non-blocking toast says "Some saved data was unreadable and was reset."
 - Writes are debounced (≤ 250ms) and wrapped in `try/catch`. On `QuotaExceededError` the runs log is trimmed by half and the write retried once. If it still fails, the app keeps working in memory and shows a persistent "Progress is not being saved" banner.
 - Bounded keys keep total footprint well under 1 MB at maximum retention. All derived figures (streaks, KPI totals, chart series) are computed from these keys at render time, not stored.
+
+### 5.9 Motion System & Animated Responsiveness (`src/motion/*`)
+
+The UI is deliberately, excessively animated, with one hard rule: **motion decorates input but never gates it.** Every animation is interruptible and compositor-only (`transform`, `opacity`, `clip-path`, `filter` only while transient). Answer state commits synchronously, and animations play on top.
+
+- **Library decision:** use **`motion`** (Motion for React) for springs, shared-layout (`layoutId`) transitions, `AnimatePresence` exit animations and FLIP layout animation. Use CSS keyframes and the Web Animations API for high-frequency micro-effects (keypress, particles). This is the one deliberate exception to the "no heavy UI library" non-goal. It is lazy-imported per screen and kept under 40 KB gzipped of motion code.
+- **Motion tokens** (`src/motion/tokens.ts`):
+  - Durations: `instant 60ms`, `snap 120ms`, `quick 200ms`, `base 320ms`, `slow 560ms`, `epic 900ms`.
+  - Springs: `press {stiffness: 900, damping: 30}`, `pop {600, 18}` (visible overshoot), `glide {260, 28}`, `wobble {400, 8}` (celebrations only).
+  - Easings: `out-expo cubic-bezier(.16,1,.3,1)`, `in-out-quint cubic-bezier(.83,0,.17,1)`.
+  - Stagger: `24ms` per item, capped at `400ms` total.
+- **Motion intensity setting:** `Absurd` (default), `Full`, `Calm`, `Still`. Each animation declares its minimum tier. `Calm` keeps only feedback animations (press, solve, error) at reduced amplitude. `Still` keeps zero movement and conveys feedback through static state only. `prefers-reduced-motion` or Reduced Motion `On` forces `Still`.
+
+#### Animated responsiveness: every input acknowledged within one frame
+| Input | Immediate response (≤ 16ms, starts the same frame) | Follow-through |
+| :--- | :--- | :--- |
+| Digit keypress | Digit **drops into** the answer slot (translateY −40% → 0, `pop` spring); matching on-screen keycap depresses (scale 0.92, inverts) | Keycap springs back; a 1px ripple ring expands from the key |
+| Backspace / Clear | Last digit **flicks out** (rotate + fly left, fade) | Remaining digits slide to close the gap |
+| Correct answer | Prompt **inverts** for 120ms and **shatters**: each glyph scatters outward as particles | The next problem **slams in** from the right with motion blur and settles via the `pop` spring; the solved count ticks up with a rolling odometer; the timer bar pulses once; a small "+1" floats up |
+| Digits that can no longer match (prefix of the answer is wrong) | Answer slot **shakes** horizontally (3 × 6px, 240ms) and draws a strike-through | Strike fades when corrected (no lockout, no penalty) |
+| Hint (`H`) | Hint line **types on** character by character (12ms/char), the `H` key stamps, and a dashed outline draws around the prompt | Previous hints step down and shrink |
+| Reveal (`R`/`Space`) | The full-stage card **unfolds** (clip-path from the prompt's rect to full stage) | Worked steps stagger in with lines drawing between them |
+| Button / tab / card hover | Outline **draws on** clockwise (stroke-dashoffset), label shifts 2px | Magnetic pull: the element leans ≤ 4px toward the cursor |
+| Button / tab press | Press scale 0.94 + inversion | Spring release; ripple from the pointer point |
+| Screen change (`1`–`4`, tabs) | The inverted tab block slides to its target | The outgoing screen slides out and scales to 0.96 while the incoming one sweeps in with a staggered child cascade; direction follows tab order |
+| Toggle (sound, Zen, settings) | The knob springs across with squash/stretch | Zen: the chrome **retracts** off the edges and the prompt scales up to fill the freed space |
+| Theme toggle (`T`) | Circular clip-path wipe from the origin inverts the whole screen (`slow`) | — |
+| Window resize / rotate | — | FLIP-animated grid reflow (`glide`) |
+
+#### Ambient & celebratory motion (tier `Absurd`, some `Full`)
+- **Idle life:** a slowly drifting 1px dot-grid background (parallax to the pointer on desktop and to device tilt on mobile where permitted). The brand mark breathes (scale 1 ↔ 1.02, 4s). Keycap hints shimmer once every 8s.
+- **Numbers never jump:** every displayed number (HUD, KPIs, PBs, mastery %, PPM) animates with a **rolling odometer** per digit. Count-ups on mount run over `slow`.
+- **Timer:** the hairline bar shrinks continuously. In the last 10s it thickens to 4px and ticks with a 1-per-second pulse. In the last 3s the remaining-seconds digit **zooms** toward the viewer each second.
+- **Streaks within a run:** 5 / 10 / 25 consecutive fast solves (each under the run's running median) trigger escalating effects: a border pulse, then a screen-edge marching-ants frame, then a stage-wide halftone shockwave ring. All are local, non-blocking, and stay under the flash-safety limits.
+- **Run end:** the stage **collapses to a point** and **explodes** into the summary. Stat cards fly in staggered from the edges, numbers odometer-roll up, and the per-operation bars grow from zero (`transform: scaleX`). The slowest-operation card does a `wobble`.
+- **New PB:** a full-screen halftone burst (B/W dither particles, capped at 160, auto-disposed). "NEW PB" letters drop in one by one with the `pop` spring, ringed by a marching-ants border.
+- **Mastery change:** the mastery ring **sweeps** from its old value to its new value. Crossing 25/50/75/100% stamps a tick mark. At 100% the ring inverts and spins once.
+- **Library:** cards cascade in on load in a diagonal wave. Hovering tilts a card in 3D (≤ 6°). Opening a card expands it via shared layout into the detail panel, where the formula draws itself in stroke by stroke.
+- **Stats:** the chart line **draws on** (path length animation), area hatch fills upward, the heatmap waves in diagonally, and hovering a cell enlarges it with a crosshair through its row and column.
+- **Keypad (mobile):** keys bounce up from the bottom on run start (staggered). Every tap has a press, ripple and digit-fly-to-slot trail.
+
+#### Performance & safety budget
+- 60 fps sustained on a mid-range phone (Moto G-class) during a Sprint at `Absurd`. If 10 consecutive frames take more than 20ms, the app **automatically downgrades** one intensity tier for the session and shows a one-time toast.
+- At most 1 particle system and 12 concurrently animating elements on the run stage. Particles are canvas-free DOM/CSS (or one shared `<canvas>` overlay) and are pooled and recycled.
+- `will-change` applies only while animating. No animation runs on hidden tabs (`document.visibilityState`).
+- Input path benchmark: keystroke → state commit → next-problem DOM present in **< 4ms** of main-thread time, independent of animation tier (tested).
 
 ---
 
@@ -297,6 +363,12 @@ Each `TrickDefinition` includes:
 - **Boundary lint:** ESLint `no-restricted-imports` / `no-restricted-globals` on `src/engine/**` runs in CI with `npm run lint`.
 - **Component tests (Vitest + Testing Library, jsdom):** auto-submit on exact answer without Enter, focus kept after solve, hint/reveal sequencing, reset two-step guard, storage corruption recovery.
 - **E2E smoke (Playwright):** load the app, complete a seeded 30s Sprint via typed answers (test hook exposes the seed), see the summary and PB; open the Library and generate a sample; run 3 Practice problems; check Stats renders the heatmap; work offline after first load (service worker).
+- **Motion & layout tests:**
+  - Component test: with motion `Absurd`, keystroke → next problem is in the DOM synchronously (no awaited animation), and 50 rapid-fire correct answers are all recorded.
+  - `Still` tier and `prefers-reduced-motion` (emulated) produce zero running `Animation` objects (`document.getAnimations().length === 0` after interactions).
+  - Playwright layout matrix at the 7 viewports in §5.7: no horizontal overflow (`scrollWidth <= innerWidth`), no page scroll on run screens, prompt width ≥ 70% of stage width on run screens, and screenshot snapshots per breakpoint.
+  - Palette lint: a build-time check scans CSS output and inline SVG for color values; anything other than `#000`/`#fff`/`currentColor`/`transparent`/`var(--fg|--bg)` fails the build.
+  - Playwright performance trace of a 30s Sprint at `Absurd` with 4× CPU throttle: p95 frame time ≤ 20ms, and the auto-downgrade path is exercised.
 - **Gate:** each delivery stage must pass `npm run lint && npm test && npm run build` before the next one starts.
 
 ---
@@ -305,13 +377,13 @@ Each `TrickDefinition` includes:
 
 | Stage | Scope | Exit criteria |
 | :--- | :--- | :--- |
-| **0. Scaffold** | Vite + React 19 + TS strict + Tailwind v4, ESLint engine boundary, Vitest, Playwright, local fonts, theme tokens | Blank themed shell builds; lint/test/build green |
+| **0. Scaffold** | Vite + React 19 + TS strict + Tailwind v4, ESLint engine boundary, Vitest, Playwright, local fonts, ink/paper tokens, palette lint, full-viewport grid shell, `motion` + motion tokens/intensity provider | Full-screen B/W shell with animated tab switching builds; lint/test/build green |
 | **1. Sprint engine** | `rng`, `types`, `sprint`, `scoring` + tests | Engine property tests pass |
-| **2. Sprint UI** | Setup/run/summary, auto-submit input, HUD, keypad, storage layer for prefs/runs/PBs/activity | Playable Sprint persisted across reloads |
+| **2. Sprint UI** | Setup/run/summary, auto-submit input, HUD, keypad, storage layer for prefs/runs/PBs/activity, full input-response animation table (§5.9), session rail, run-end explosion | Playable, fully animated Sprint persisted across reloads; input-sync and layout-matrix tests pass |
 | **3. Trick engine** | 42 trick definitions + property suite, `mastery` + picker | All 42 pass property suite; mastery invariants pass |
 | **4. Library & Practice UI** | Library browser/detail, Practice setup/run/summary, hint/reveal, handoff from Sprint | Full Practice loop updates mastery |
 | **5. Stats & portability** | KPIs, PBs, SVG chart, heatmap, breakdowns, recent runs, CSV/JSON export/import, reset | Stats reflect seeded fixtures; import/export round-trips |
-| **6. Polish & ship** | 6 tuned themes, audio, Zen, shortcuts modal, reduced motion, PWA, `vercel.json`, E2E smoke, a11y pass | Lighthouse PWA installable; axe shows no serious issues; E2E green |
+| **6. Polish & ship** | Ambient/celebration motion pass, perf auto-downgrade, theme wipe, audio, Zen retract, shortcuts modal, reduced motion/`Still`, PWA, `vercel.json`, E2E smoke, a11y pass | Lighthouse PWA installable; axe shows no serious issues; perf trace within budget; E2E green |
 
 ---
 
@@ -325,13 +397,17 @@ Each `TrickDefinition` includes:
 6. Export JSON → Reset → Import JSON restores an identical state.
 7. After the first visit the app loads and is fully usable offline, with no requests to any external origin.
 8. On a 375×667 touch viewport the prompt and custom keypad fit inside `100dvh` with no OS keyboard and no scroll during a run.
-9. With reduced motion active there are no transform/opacity animations, and all 6 themes meet WCAG AA text contrast.
-10. `npm run lint && npm test && npm run build` passes on the final commit.
+9. With reduced motion active (or intensity `Still`) no animations run, yet every input still shows a visible static state change. The UI contains only pure black and white at rest (palette lint passes).
+10. Every keystroke, tap, hover, solve, error, hint, reveal, screen change and number change has a visible animation starting in the same frame (§5.9 table), and none of them delays the next problem or drops a keystroke.
+11. Every screen fills the whole viewport at all 7 test resolutions (360×640 through 3440×1440), with no horizontal overflow, no page scroll on run screens, and no empty side margins wider than one gutter.
+12. A 30s Sprint at `Absurd` holds p95 frame time ≤ 20ms under 4× CPU throttle, or automatically downgrades intensity.
+13. `npm run lint && npm test && npm run build` passes on the final commit.
 
 ---
 
 ## 10. What Is Left to the Builder
 
-- Exact CSS variable hex tuning within the 6 named theme palettes (provided all meet WCAG AA contrast).
+- Exact easing/spring fine-tuning within the §5.9 token ranges, and which ambient effects land in `Absurd` vs `Full`, provided the responsiveness table and performance budget hold.
+- Exact halftone/dither pattern artwork (must stay pure B/W and `currentColor`-driven).
 - Exact visual layout of the brand mark SVG and shortcut cheat-sheet dialog.
 - Exact file boundaries within each delivery stage (§8) and test-runner script names, to be detailed in the Implementation Plan via `writing-plans` right after spec approval.

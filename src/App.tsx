@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
 import { FooterBar } from './components/FooterBar';
+import { MotionModePill } from './components/MotionModePill';
 import { PwaUpdateToast } from './components/PwaUpdateToast';
 import { SettingsSheet } from './components/SettingsSheet';
 import { ShortcutModal } from './components/ShortcutModal';
 import { TopBar } from './components/TopBar';
 import { useHashRoute, type ScreenId } from './hooks/useHashRoute';
 import { resolveReducedMotion, useOsReducedMotion } from './hooks/useReducedMotion';
+import { AmcScreen } from './screens/AmcScreen';
+import { CarryScreen } from './screens/CarryScreen';
+import { FactoringScreen } from './screens/FactoringScreen';
+import { HomeScreen } from './screens/HomeScreen';
 import { LibraryScreen } from './screens/LibraryScreen';
 import { PracticeScreen } from './screens/PracticeScreen';
 import { SprintScreen } from './screens/SprintScreen';
@@ -119,6 +124,15 @@ function StudioShell() {
         handleNavigate('practice');
       } else if (e.key === '4') {
         e.preventDefault();
+        handleNavigate('carry');
+      } else if (e.key === '5') {
+        e.preventDefault();
+        handleNavigate('factoring');
+      } else if (e.key === '6') {
+        e.preventDefault();
+        handleNavigate('amc');
+      } else if (e.key === '7') {
+        e.preventDefault();
         handleNavigate('stats');
       } else if (lower === 't') {
         e.preventDefault();
@@ -143,31 +157,43 @@ function StudioShell() {
   return (
     <div
       className={
-        activeRun
-          ? 'flex h-dvh max-h-dvh flex-col overflow-hidden bg-bg text-text'
-          : 'flex min-h-dvh flex-col bg-bg text-text'
+        'relative isolate flex h-dvh max-h-dvh w-full flex-col overflow-hidden bg-bg text-text'
       }
     >
+      {!zen && screen !== 'home' && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-0 hidden md:block"
+        >
+          <div className="mx-auto flex h-full max-w-5xl justify-between">
+            <span className="block h-full w-px bg-border/60" />
+            <span className="block h-full w-px bg-border/60" />
+          </div>
+        </div>
+      )}
+
       {!zen && (
-        <TopBar
-          screen={screen}
-          onNavigate={handleNavigate}
-          themeId={state.prefs.themeId}
-          onCycleTheme={cycleTheme}
-          sound={state.prefs.sound}
-          soundUnavailable={soundUnavailable}
-          onCycleSound={cycleSound}
-          zen={zen}
-          onToggleZen={() => setZen((prev) => !prev)}
-          onOpenSettings={() => setSettingsOpen(true)}
-          onOpenShortcuts={() => setShortcutsOpen(true)}
-        />
+        <div className="relative z-40 shrink-0">
+          <TopBar
+            screen={screen}
+            onNavigate={handleNavigate}
+            themeId={state.prefs.themeId}
+            onCycleTheme={cycleTheme}
+            sound={state.prefs.sound}
+            soundUnavailable={soundUnavailable}
+            onCycleSound={cycleSound}
+            zen={zen}
+            onToggleZen={() => setZen((prev) => !prev)}
+            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenShortcuts={() => setShortcutsOpen(true)}
+          />
+        </div>
       )}
 
       {storageFailed && (
         <div
           role="alert"
-          className="border-b border-danger bg-surface-2 px-4 py-2 text-center text-xs font-medium text-danger"
+          className="relative z-20 border-b border-danger bg-surface-2 px-4 py-2 text-center text-xs font-medium text-danger"
         >
           Progress is not being saved — browser storage quota exceeded or blocked.
         </div>
@@ -176,7 +202,7 @@ function StudioShell() {
       {corruptedNotice && (
         <div
           role="status"
-          className="flex items-center justify-center gap-3 border-b border-warn/50 bg-surface-2 px-4 py-2 text-xs text-text"
+          className="relative z-20 flex items-center justify-center gap-3 border-b border-warn/50 bg-surface-2 px-4 py-2 text-xs text-text"
         >
           <span>Some saved data was unreadable and was reset.</span>
           <button
@@ -191,9 +217,13 @@ function StudioShell() {
 
       <main
         className={
-          activeRun ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'flex-1'
+          activeRun
+            ? 'relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden'
+            : 'relative z-10 flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain'
         }
       >
+        {screen === 'home' && <HomeScreen onNavigate={handleNavigate} />}
+
         {screen === 'sprint' && (
           <SprintScreen
             zen={zen}
@@ -221,6 +251,30 @@ function StudioShell() {
             onExitZen={() => setZen(false)}
             onRunActiveChange={setActiveRun}
             onOpenInLibrary={() => handleNavigate('library')}
+          />
+        )}
+
+        {screen === 'carry' && (
+          <CarryScreen
+            zen={zen}
+            onExitZen={() => setZen(false)}
+            onRunActiveChange={setActiveRun}
+          />
+        )}
+
+        {screen === 'factoring' && (
+          <FactoringScreen
+            zen={zen}
+            onExitZen={() => setZen(false)}
+            onRunActiveChange={setActiveRun}
+          />
+        )}
+
+        {screen === 'amc' && (
+          <AmcScreen
+            zen={zen}
+            onExitZen={() => setZen(false)}
+            onRunActiveChange={setActiveRun}
           />
         )}
 
@@ -253,6 +307,15 @@ function StudioShell() {
       />
 
       <PwaUpdateToast suppress={activeRun} />
+
+      <MotionModePill
+        mode={state.prefs.reducedMotion}
+        reducedMotionActive={reducedMotionActive}
+        hidden={activeRun || zen}
+        onToggle={() =>
+          updatePrefs({ reducedMotion: reducedMotionActive ? 'off' : 'on' })
+        }
+      />
     </div>
   );
 }

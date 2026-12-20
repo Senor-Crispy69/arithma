@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createRng, type Rng } from '../engine/rng';
 import {
+  formatSprintConfigLabel,
   getConfigFingerprint,
   summarizeSprintRun,
 } from '../engine/scoring';
@@ -11,6 +12,7 @@ import {
   generateSprintProblem,
   validateSprintConfig,
 } from '../engine/sprint';
+import { ALL_TRICKS } from '../engine/tricks';
 import type {
   ArithmeticProblem,
   Operation,
@@ -77,6 +79,7 @@ export function SprintScreen({
   const runStartedAtIsoRef = useRef<string>('');
   const finishingRef = useRef<boolean>(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const tabArmedAtRef = useRef(0);
   const configRef = useRef<SprintConfig>(config);
   configRef.current = config;
 
@@ -215,6 +218,17 @@ export function SprintScreen({
       }
 
       if (phase === 'running') {
+        if (e.key === 'Tab') {
+          e.preventDefault();
+          tabArmedAtRef.current = performance.now();
+          return;
+        }
+        if (e.key === 'Enter' && performance.now() - tabArmedAtRef.current < 1000) {
+          e.preventDefault();
+          tabArmedAtRef.current = 0;
+          startSprint();
+          return;
+        }
         if (e.key === 'Escape') {
           e.preventDefault();
           setPhase('setup');
@@ -285,109 +299,135 @@ export function SprintScreen({
     const totalMs = config.durationSeconds * 1000;
     const progressPct = Math.max(0, Math.min(100, (remainingMs / totalMs) * 100));
     const remainingSec = Math.ceil(remainingMs / 1000);
+    const clock = `${Math.floor(remainingSec / 60)}:${String(remainingSec % 60).padStart(2, '0')}`;
+    const abortToSetup = () => {
+      setPhase('setup');
+      setProblem(null);
+      setBuffer('');
+    };
+    const kbd =
+      'rounded-md border border-border bg-surface px-2 py-0.5 font-mono text-xs text-muted';
 
     return (
       <section
         aria-label="Active Sprint"
-        className={`flex flex-col justify-between overflow-hidden ${
-          zen
-            ? 'fixed inset-0 z-30 bg-bg'
-            : showKeypad
-              ? 'min-h-0 flex-1'
-              : 'mx-auto w-full max-w-2xl py-8 px-4'
-        }`}
+        className={`flex flex-col overflow-hidden ${zen ? 'fixed inset-0 z-30 bg-bg' : 'min-h-0 w-full flex-1'}`}
       >
-        {/* Top progress bar */}
-        <div className="w-full">
-          <div className="h-[3px] w-full bg-surface-2 overflow-hidden">
-            <div
-              className="h-full bg-accent"
-              style={{ width: `${progressPct}%` }}
-            />
-          </div>
-
-          {!zen ? (
-            <div className="mx-auto flex max-w-2xl items-center justify-between px-4 pt-3 pb-1">
-              <div className="flex items-baseline gap-2">
-                <span className="text-xs uppercase tracking-wider text-muted">Time</span>
-                <span
-                  data-testid="sprint-timer"
-                  className="font-mono text-2xl font-bold tabular-nums text-text"
-                >
-                  {remainingSec}s
-                </span>
-              </div>
-              <div className="flex items-center gap-4">
-                <div className="flex items-baseline gap-2">
-                  <span className="text-xs uppercase tracking-wider text-muted">Solved</span>
-                  <span
-                    data-testid="sprint-solved-count"
-                    className="font-mono text-2xl font-bold tabular-nums text-accent"
-                  >
-                    {solvedCount}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPhase('setup');
-                    setProblem(null);
-                    setBuffer('');
-                  }}
-                  className="rounded border border-border bg-surface-2 px-2.5 py-1 text-xs text-muted hover:text-text"
-                >
-                  Abort (Esc)
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="flex justify-end px-4 pt-3">
-              <button
-                type="button"
-                onClick={onExitZen}
-                className="rounded border border-border bg-surface px-2.5 py-1 font-mono text-xs text-muted opacity-70 hover:opacity-100"
-              >
-                Exit Zen (Z)
-              </button>
-            </div>
-          )}
+        {/* Hairline progress bar across the very top */}
+        <div className="h-[2px] w-full shrink-0 bg-surface-2">
+          <div
+            className="h-full bg-accent transition-[width] duration-200 ease-linear"
+            style={{ width: `${progressPct}%` }}
+          />
         </div>
 
-        {/* Center Prompt + Answer Slot (fixed height for zero layout shift) */}
-        <div className="flex flex-1 flex-col items-center justify-center px-4">
-          <div className="flex h-20 items-center justify-center">
-            <div
-              data-testid="problem-display"
-              className="font-mono text-4xl font-bold tracking-tight tabular-nums text-text sm:text-5xl"
+        {zen && (
+          <div className="flex justify-end px-4 pt-3">
+            <button
+              type="button"
+              onClick={onExitZen}
+              className="rounded border border-border bg-surface px-2.5 py-1 font-mono text-xs text-muted opacity-70 hover:opacity-100"
             >
-              {problem.display}
+              Exit Zen (Z)
+            </button>
+          </div>
+        )}
+
+        {/* Centered run column */}
+        <div className="flex min-h-0 flex-1 items-center justify-center px-6">
+          <div className="w-full max-w-[40rem]">
+            {!zen && (
+              <div className="flex items-end justify-between">
+                <div>
+                  <div className="text-xs font-medium uppercase tracking-wider text-muted">Time</div>
+                  <div
+                    data-testid="sprint-timer"
+                    aria-label={`${remainingSec} seconds remaining`}
+                    className={`mt-1 font-mono text-3xl font-semibold tabular-nums ${
+                      remainingSec <= 10 ? 'text-danger' : 'text-text'
+                    }`}
+                  >
+                    {clock}
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="text-xs font-medium uppercase tracking-wider text-muted">Score</div>
+                  <div
+                    data-testid="sprint-solved-count"
+                    className="mt-1 font-mono text-3xl font-semibold tabular-nums text-text"
+                  >
+                    {solvedCount}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Prompt (fixed height for zero layout shift) */}
+            <div className="mt-14 flex h-24 items-center justify-center">
+              <div
+                key={`${problem.display}-${solvedCount}`}
+                data-testid="problem-display"
+                className="lp-pop whitespace-nowrap font-mono text-6xl font-semibold tracking-tight tabular-nums text-text sm:text-7xl"
+              >
+                {problem.display}
+              </div>
             </div>
-          </div>
 
-          <div className="mt-4 flex h-16 w-full max-w-[16rem] items-center justify-center">
-            <label htmlFor="sprint-answer-input" className="sr-only">
-              Answer
-            </label>
-            <input
-              ref={inputRef}
-              id="sprint-answer-input"
-              data-testid="answer-input"
-              type="text"
-              inputMode={showKeypad ? 'none' : 'numeric'}
-              readOnly={showKeypad}
-              autoComplete="off"
-              aria-label="Arithmetic answer"
-              value={buffer}
-              onChange={(e) => applyBufferInput(e.target.value)}
-              className="h-14 w-full rounded-lg border-2 border-border bg-surface text-center font-mono text-3xl font-bold tabular-nums text-text focus:border-accent focus:outline-none"
-            />
-          </div>
+            {/* Underlined answer slot */}
+            <div className="mx-auto mt-8 w-full max-w-[20rem]">
+              <label htmlFor="sprint-answer-input" className="sr-only">
+                Answer
+              </label>
+              <input
+                ref={inputRef}
+                id="sprint-answer-input"
+                data-testid="answer-input"
+                type="text"
+                inputMode={showKeypad ? 'none' : 'numeric'}
+                readOnly={showKeypad}
+                autoComplete="off"
+                aria-label="Arithmetic answer"
+                placeholder="?"
+                value={buffer}
+                onChange={(e) => applyBufferInput(e.target.value)}
+                className="h-20 w-full border-0 border-b-2 border-border bg-transparent text-center font-mono text-5xl font-semibold tabular-nums text-text caret-accent placeholder:text-muted/40 focus:border-accent focus:outline-none"
+              />
+            </div>
 
-          {!zen && !showKeypad && (
-            <p className="mt-3 text-xs text-muted">
-              Auto-submits on exact match — no Enter needed
-            </p>
-          )}
+            {!zen && !showKeypad && (
+              <div className="mt-14 flex flex-col items-center gap-4 text-sm text-muted">
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <kbd className={kbd}>Tab</kbd>
+                  <span>+</span>
+                  <kbd className={kbd}>Enter</kbd>
+                  <span>to restart</span>
+                  <span className="px-1">·</span>
+                  <kbd className={kbd}>Esc</kbd>
+                  <span>to setup</span>
+                </div>
+                <div className="flex items-center gap-6">
+                  <button
+                    type="button"
+                    onClick={startSprint}
+                    className="inline-flex items-center gap-1.5 rounded px-1 py-0.5 hover:text-text"
+                  >
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M3 12a9 9 0 1 0 3-6.7" />
+                      <path d="M3 4v5h5" />
+                    </svg>
+                    Restart
+                  </button>
+                  <button
+                    type="button"
+                    onClick={abortToSetup}
+                    className="rounded px-1 py-0.5 hover:text-text"
+                  >
+                    Setup
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
 
         {showKeypad && (
@@ -551,216 +591,421 @@ export function SprintScreen({
     );
   }
 
+  const protocolSummary = validation.valid
+    ? formatSprintConfigLabel(config).replaceAll('•', '·')
+    : `${config.durationSeconds}s · Select operations`;
+  const isOfficialPreset =
+    config.presetId === 'standard' && config.operations.length === 4;
+  const pbCaption = isOfficialPreset
+    ? `Standard ${config.durationSeconds}s Best`
+    : `Config ${config.durationSeconds}s Best`;
+
   return (
     <section
       aria-label="Sprint Setup"
-      className="mx-auto w-full max-w-2xl px-4 py-6 sm:py-10"
+      className="flex w-full flex-1 flex-col overflow-x-clip"
     >
-      <div className="rounded-xl border border-border bg-surface p-5 sm:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-4">
-          <div>
-            <h1 className="text-xl font-bold text-text">Arithmetic Sprint</h1>
-            <p className="mt-0.5 text-xs text-muted">
-              Instant auto-submit on correct digits. Clock starts with problem 1.
-            </p>
+      <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col px-4 py-6 sm:px-6">
+        {/* Compact Protocol Control Bar */}
+        <div className="mb-4">
+          <div className="mx-auto w-full max-w-2xl">
+            <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-border bg-surface px-3 py-2">
+              {/* Duration Pills */}
+              <div
+                className="flex items-center gap-0.5"
+                role="group"
+                aria-label="Sprint duration"
+              >
+                {(
+                  [30, 60, 120, 180, 300] as const satisfies readonly SprintDurationSeconds[]
+                ).map((sec) => {
+                  const selected = config.durationSeconds === sec;
+                  return (
+                    <button
+                      key={sec}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() =>
+                        setConfig((prev) => ({ ...prev, durationSeconds: sec }))
+                      }
+                      className={`relative rounded-md px-2.5 py-1 font-mono text-xs font-medium tabular-nums transition-colors ${
+                        selected ? 'text-accent' : 'text-muted hover:text-text'
+                      }`}
+                    >
+                      {selected && (
+                        <span className="absolute inset-0 rounded-md bg-surface-2" />
+                      )}
+                      <span className="relative z-10">{sec}s</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <span
+                className="hidden h-4 w-px bg-border sm:inline-block"
+                aria-hidden="true"
+              />
+
+              {/* Enabled Operations */}
+              <div
+                className="flex items-center gap-1"
+                role="group"
+                aria-label="Enabled operations"
+              >
+                {(['add', 'sub', 'mul', 'div'] as const).map((op) => {
+                  const active = config.operations.includes(op);
+                  return (
+                    <button
+                      key={op}
+                      type="button"
+                      title={`${active ? 'Disable' : 'Enable'} ${OP_META[op].label}`}
+                      aria-pressed={active}
+                      onClick={() => toggleOperation(op)}
+                      className={`flex h-7 w-7 items-center justify-center rounded-md border font-mono text-sm font-semibold transition-colors ${
+                        active
+                          ? 'border-border bg-surface-2 text-text'
+                          : 'border-transparent bg-bg text-muted hover:border-border hover:text-text'
+                      }`}
+                    >
+                      <span aria-hidden="true">{OP_META[op].symbol}</span>
+                      <span className="sr-only">{OP_META[op].label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <span
+                className="hidden h-4 w-px bg-border sm:inline-block"
+                aria-hidden="true"
+              />
+
+              {/* Ranges Toggle */}
+              <button
+                type="button"
+                aria-expanded={showRanges}
+                onClick={() => setShowRanges((prev) => !prev)}
+                className="flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium text-muted transition-colors hover:text-text"
+              >
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  width="24"
+                  height="24"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="h-3.5 w-3.5"
+                  aria-hidden="true"
+                >
+                  <line x1="21" x2="14" y1="4" y2="4" />
+                  <line x1="10" x2="3" y1="4" y2="4" />
+                  <line x1="21" x2="12" y1="12" y2="12" />
+                  <line x1="8" x2="3" y1="12" y2="12" />
+                  <line x1="21" x2="16" y1="20" y2="20" />
+                  <line x1="12" x2="3" y1="20" y2="20" />
+                  <line x1="14" x2="14" y1="2" y2="6" />
+                  <line x1="8" x2="8" y1="10" y2="14" />
+                  <line x1="16" x2="16" y1="18" y2="22" />
+                </svg>
+                <span>Ranges</span>
+                <span className="rounded bg-accent/15 px-1.5 py-0.5 font-mono text-[10px] capitalize text-accent">
+                  {config.presetId}
+                </span>
+              </button>
+            </div>
+
+            {showRanges && (
+              <div className="mt-2.5 space-y-3 rounded-xl border border-border bg-surface p-3.5 text-xs shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold uppercase tracking-wider text-muted">
+                    Range Preset
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(['standard', 'gentle', 'heavy'] as const).map((presetId) => {
+                      const active = config.presetId === presetId;
+                      return (
+                        <button
+                          key={presetId}
+                          type="button"
+                          onClick={() => applyPreset(presetId)}
+                          aria-pressed={active}
+                          className={`rounded-md border px-2.5 py-1 text-xs font-medium capitalize transition-colors ${
+                            active
+                              ? 'border-accent bg-accent text-accent-fg font-semibold'
+                              : 'border-border bg-surface-2 text-text hover:border-accent'
+                          }`}
+                        >
+                          {presetId}
+                        </button>
+                      );
+                    })}
+                    <span
+                      className={`rounded-md border px-2.5 py-1 text-xs font-medium ${
+                        config.presetId === 'custom'
+                          ? 'border-accent bg-surface-2 font-semibold text-accent'
+                          : 'border-border bg-bg text-muted'
+                      }`}
+                    >
+                      Custom
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid gap-3 border-t border-border pt-3 sm:grid-cols-2">
+                  <div>
+                    <div className="font-semibold text-text">
+                      Addition &amp; Subtraction (inverse)
+                    </div>
+                    <div className="mt-1.5 grid grid-cols-2 gap-2">
+                      {(
+                        [
+                          ['minA', 'Left Min'],
+                          ['maxA', 'Left Max'],
+                          ['minB', 'Right Min'],
+                          ['maxB', 'Right Max'],
+                        ] as const
+                      ).map(([field, label]) => (
+                        <label key={field} className="block">
+                          <span className="text-[11px] text-muted">{label}</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={9999}
+                            value={config.addRange[field]}
+                            onChange={(e) =>
+                              updateRangeField('addRange', field, e.target.value)
+                            }
+                            className="mt-0.5 w-full rounded border border-border bg-bg px-2 py-1 font-mono text-xs text-text"
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="font-semibold text-text">
+                      Multiplication &amp; Division (inverse)
+                    </div>
+                    <div className="mt-1.5 grid grid-cols-2 gap-2">
+                      {(
+                        [
+                          ['minA', 'Left Min'],
+                          ['maxA', 'Left Max'],
+                          ['minB', 'Right Min'],
+                          ['maxB', 'Right Max'],
+                        ] as const
+                      ).map(([field, label]) => (
+                        <label key={field} className="block">
+                          <span className="text-[11px] text-muted">{label}</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={9999}
+                            value={config.mulRange[field]}
+                            onChange={(e) =>
+                              updateRangeField('mulRange', field, e.target.value)
+                            }
+                            className="mt-0.5 w-full rounded border border-border bg-bg px-2 py-1 font-mono text-xs text-text"
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {!validation.valid && (
+              <p
+                role="alert"
+                className="mt-2.5 text-center text-xs font-medium text-danger"
+              >
+                {validation.error}
+              </p>
+            )}
           </div>
-          {currentPB ? (
-            <div className="rounded-md border border-border bg-surface-2 px-3 py-1.5 text-right">
-              <div className="text-[11px] uppercase tracking-wider text-muted">Config PB</div>
-              <div className="font-mono text-sm font-bold tabular-nums text-accent">
-                {currentPB.solvedCount} solved ({currentPB.ppm} PPM)
+        </div>
+
+        {/* Centered Sprint Protocol Hero & Dual Marquee */}
+        <div className="relative flex w-full flex-1 flex-col items-center justify-center">
+          <div className="flex w-full flex-col items-center pb-10 pt-6">
+            <div className="w-full max-w-3xl">
+              <div className="flex items-center gap-3">
+                <span className="font-mono text-[11px] font-semibold text-accent">
+                  00
+                </span>
+                <span className="overflow-hidden">
+                  <span className="block whitespace-nowrap text-[11px] font-semibold uppercase tracking-[0.18em] text-muted">
+                    Sprint Protocol
+                  </span>
+                </span>
+                <span className="relative h-px flex-1 overflow-hidden">
+                  <span className="stats-rule absolute inset-0 origin-left bg-border" />
+                </span>
+                <span className="whitespace-nowrap font-mono text-[11px] text-muted">
+                  {protocolSummary}
+                </span>
               </div>
             </div>
-          ) : (
-            <div className="rounded-md border border-border bg-surface-2 px-3 py-1.5 text-xs text-muted">
-              No PB yet for this config
-            </div>
-          )}
-        </div>
 
-        {/* Duration */}
-        <div className="mt-5">
-          <span className="block text-xs font-semibold uppercase tracking-wider text-muted">
-            Duration
-          </span>
-          <div className="mt-2 grid grid-cols-3 gap-2">
-            {([30, 60, 120] as const satisfies readonly SprintDurationSeconds[]).map((sec) => {
-              const selected = config.durationSeconds === sec;
-              return (
-                <button
-                  key={sec}
-                  type="button"
-                  onClick={() => setConfig((prev) => ({ ...prev, durationSeconds: sec }))}
-                  aria-pressed={selected}
-                  className={`rounded-md border py-2 font-mono text-sm font-semibold tabular-nums ${
-                    selected
-                      ? 'border-accent bg-accent text-accent-fg'
-                      : 'border-border bg-surface-2 text-text hover:border-accent'
-                  }`}
-                >
-                  {sec}s
-                </button>
-              );
-            })}
-          </div>
-        </div>
+            <div className="mt-10 flex w-full max-w-3xl flex-col items-center text-center sm:mt-14">
+              <h1 className="lp-rise text-4xl font-semibold tracking-tight text-text sm:text-6xl">
+                Zero-latency arithmetic.
+              </h1>
+              <p
+                className="lp-rise mt-2 text-2xl font-medium tracking-tight text-muted sm:text-4xl"
+                style={{ '--delay': '0.06s' } as CSSProperties}
+              >
+                Type the answer. It submits itself.
+              </p>
+              <div
+                className="lp-rise mt-6 max-w-md"
+                style={{ '--delay': '0.12s' } as CSSProperties}
+              >
+                <p className="text-sm leading-relaxed text-muted">
+                  Answers lock in the instant your digits match. No Enter key, no
+                  friction — just raw recall against the clock.
+                </p>
+              </div>
 
-        {/* Operations */}
-        <div className="mt-5">
-          <span className="block text-xs font-semibold uppercase tracking-wider text-muted">
-            Operations
-          </span>
-          <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {(['add', 'sub', 'mul', 'div'] as const).map((op) => {
-              const active = config.operations.includes(op);
-              return (
+              <div
+                className="lp-rise mt-9"
+                style={{ '--delay': '0.18s' } as CSSProperties}
+              >
                 <button
-                  key={op}
                   type="button"
-                  onClick={() => toggleOperation(op)}
-                  aria-pressed={active}
-                  className={`flex items-center justify-between rounded-md border px-3 py-2 text-xs font-medium ${
-                    active
-                      ? 'border-accent bg-surface-2 text-text'
-                      : 'border-border bg-bg text-muted opacity-70'
-                  }`}
+                  disabled={!validation.valid}
+                  onClick={startSprint}
+                  className="group relative inline-flex items-center gap-3 overflow-hidden rounded-lg bg-accent px-7 py-3.5 text-sm font-semibold text-accent-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-bg disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  <span>{OP_META[op].label}</span>
-                  <span className="font-mono text-base font-bold text-accent">
-                    {OP_META[op].symbol}
+                  <span>Start Sprint</span>
+                  <span
+                    className="relative flex h-4 w-4 overflow-hidden"
+                    aria-hidden="true"
+                  >
+                    <svg
+                      xmlns="http://www.w3.org/2000/svg"
+                      width="24"
+                      height="24"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className="absolute h-4 w-4 transition-transform duration-300 group-hover:translate-x-5"
+                      aria-hidden="true"
+                    >
+                      <path d="M5 12h14" />
+                      <path d="m12 5 7 7-7 7" />
+                    </svg>
+                    <svg
+                      xmlns="http://www.w3.org/2000/svg"
+                      width="24"
+                      height="24"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className="absolute h-4 w-4 -translate-x-5 transition-transform duration-300 group-hover:translate-x-0"
+                      aria-hidden="true"
+                    >
+                      <path d="M5 12h14" />
+                      <path d="m12 5 7 7-7 7" />
+                    </svg>
                   </span>
                 </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Range Presets */}
-        <div className="mt-5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-muted">
-              Number Ranges
-            </span>
-            <button
-              type="button"
-              onClick={() => setShowRanges((prev) => !prev)}
-              className="text-xs font-medium text-accent hover:underline"
-            >
-              {showRanges ? 'Hide custom ranges' : 'Customize ranges'}
-            </button>
-          </div>
-          <div className="mt-2 grid grid-cols-4 gap-2">
-            {(['standard', 'gentle', 'heavy'] as const).map((presetId) => {
-              const active = config.presetId === presetId;
-              return (
-                <button
-                  key={presetId}
-                  type="button"
-                  onClick={() => applyPreset(presetId)}
-                  aria-pressed={active}
-                  className={`rounded-md border py-1.5 text-xs font-medium capitalize ${
-                    active
-                      ? 'border-accent bg-accent text-accent-fg font-semibold'
-                      : 'border-border bg-surface-2 text-text hover:border-accent'
-                  }`}
-                >
-                  {presetId}
-                </button>
-              );
-            })}
-            <button
-              type="button"
-              onClick={() => setShowRanges(true)}
-              aria-pressed={config.presetId === 'custom'}
-              className={`rounded-md border py-1.5 text-xs font-medium ${
-                config.presetId === 'custom'
-                  ? 'border-accent bg-accent text-accent-fg font-semibold'
-                  : 'border-border bg-surface-2 text-muted'
-              }`}
-            >
-              Custom
-            </button>
-          </div>
-
-          {showRanges && (
-            <div className="mt-3 space-y-3 rounded-lg border border-border bg-surface-2 p-3 text-xs">
-              <div>
-                <div className="font-semibold text-text">
-                  Addition &amp; Subtraction (inverse)
-                </div>
-                <div className="mt-1.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  {(
-                    [
-                      ['minA', 'Left Min'],
-                      ['maxA', 'Left Max'],
-                      ['minB', 'Right Min'],
-                      ['maxB', 'Right Max'],
-                    ] as const
-                  ).map(([field, label]) => (
-                    <label key={field} className="block">
-                      <span className="text-[11px] text-muted">{label}</span>
-                      <input
-                        type="number"
-                        min={1}
-                        max={9999}
-                        value={config.addRange[field]}
-                        onChange={(e) => updateRangeField('addRange', field, e.target.value)}
-                        className="mt-0.5 w-full rounded border border-border bg-surface px-2 py-1 font-mono text-xs text-text"
-                      />
-                    </label>
-                  ))}
-                </div>
               </div>
 
-              <div>
-                <div className="font-semibold text-text">
-                  Multiplication &amp; Division (inverse)
-                </div>
-                <div className="mt-1.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  {(
-                    [
-                      ['minA', 'Left Min'],
-                      ['maxA', 'Left Max'],
-                      ['minB', 'Right Min'],
-                      ['maxB', 'Right Max'],
-                    ] as const
-                  ).map(([field, label]) => (
-                    <label key={field} className="block">
-                      <span className="text-[11px] text-muted">{label}</span>
-                      <input
-                        type="number"
-                        min={1}
-                        max={9999}
-                        value={config.mulRange[field]}
-                        onChange={(e) => updateRangeField('mulRange', field, e.target.value)}
-                        className="mt-0.5 w-full rounded border border-border bg-surface px-2 py-1 font-mono text-xs text-text"
-                      />
-                    </label>
-                  ))}
+              <div
+                className="lp-rise mt-6"
+                style={{ '--delay': '0.24s' } as CSSProperties}
+              >
+                <div className="flex flex-wrap items-center justify-center gap-4 text-xs text-muted">
+                  <span>
+                    Press{' '}
+                    <kbd className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[11px] text-text">
+                      Enter
+                    </kbd>{' '}
+                    to start
+                  </span>
+                  <span className="text-muted">•</span>
+                  <span className="font-mono tabular-nums">
+                    {pbCaption}:{' '}
+                    <span className="font-semibold text-text">
+                      {currentPB ? currentPB.solvedCount : '—'}
+                    </span>
+                  </span>
                 </div>
               </div>
             </div>
-          )}
-        </div>
 
-        {!validation.valid && (
-          <p role="alert" className="mt-4 text-xs font-medium text-danger">
-            {validation.error}
-          </p>
-        )}
+            {/* Dual Counter-Scrolling Equation & Technique Marquees */}
+            <div
+              aria-hidden="true"
+              data-testid="sprint-protocol-marquee"
+              className="lp-marquee-wrap relative left-1/2 mt-16 w-screen -translate-x-1/2 select-none"
+            >
+              <div className="border-y border-border bg-surface/40 py-4">
+                <div className="stats-marquee-mask overflow-hidden">
+                  <div
+                    className="lp-marquee"
+                    data-reverse="false"
+                    style={{ '--dur': '105s' } as CSSProperties}
+                  >
+                    {[0, 1].map((copy) => (
+                      <div key={copy} className="flex shrink-0 items-center">
+                        {ALL_TRICKS.map((trick) => {
+                          const ex = trick.workedExamples[0];
+                          return (
+                            <span
+                              key={`${copy}-${trick.id}`}
+                              className="flex shrink-0 items-center font-mono text-xl font-semibold tracking-tight sm:text-2xl"
+                            >
+                              <span className="whitespace-nowrap">
+                                <span className="text-text">{ex.display}</span>
+                                <span className="mx-3 text-muted">=</span>
+                                <span className="text-accent">{ex.answer}</span>
+                              </span>
+                              <span className="mx-6 text-muted">·</span>
+                            </span>
+                          );
+                        })}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
 
-        <div className="mt-6 flex items-center justify-between gap-3">
-          <button
-            type="button"
-            disabled={!validation.valid}
-            onClick={startSprint}
-            className="w-full rounded-md bg-accent py-2.5 text-sm font-semibold text-accent-fg hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-40 sm:w-auto sm:px-6"
-          >
-            Start Sprint (Enter)
-          </button>
-          <span className="hidden text-xs text-muted sm:inline">
-            Press <kbd className="rounded border border-border bg-surface-2 px-1 font-mono">Z</kbd> for Zen mode
-          </span>
+              <div className="border-b border-border py-2.5">
+                <div className="stats-marquee-mask overflow-hidden">
+                  <div
+                    className="lp-marquee"
+                    data-reverse="true"
+                    style={{ '--dur': '135s' } as CSSProperties}
+                  >
+                    {[0, 1].map((copy) => (
+                      <div key={copy} className="flex shrink-0 items-center">
+                        {ALL_TRICKS.map((trick) => (
+                          <span
+                            key={`${copy}-${trick.id}`}
+                            className="flex shrink-0 items-center font-mono text-[11px] uppercase tracking-[0.2em] text-muted"
+                          >
+                            <span className="whitespace-nowrap">{trick.title}</span>
+                            <span className="mx-6 text-muted">—</span>
+                          </span>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </section>

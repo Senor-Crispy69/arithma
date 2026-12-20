@@ -59,6 +59,20 @@ export function CalendarHeatmap({ activity }: CalendarHeatmapProps) {
     return { weeks: cols, monthLabels: labels };
   }, [activity]);
 
+  const totals = useMemo(() => {
+    let sessions = 0;
+    let days = 0;
+    for (const col of weeks) {
+      for (const cell of col) {
+        if (cell.sessions > 0 || cell.problems > 0) {
+          days += 1;
+          sessions += cell.sessions;
+        }
+      }
+    }
+    return { sessions, days };
+  }, [weeks]);
+
   const cellSize = 11;
   const gap = 3;
   const padL = 24;
@@ -79,8 +93,10 @@ export function CalendarHeatmap({ activity }: CalendarHeatmapProps) {
     <div className="rounded-xl border border-border bg-surface p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-sm font-bold text-text">52-Week Activity Heatmap</h2>
-          <p className="text-xs text-muted">Daily problems solved (local calendar)</p>
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">365-Day Activity Heatmap</h2>
+          <p className="mt-0.5 font-mono text-[11px] text-muted">
+            {totals.sessions} sessions across {totals.days} active days in the last 52 weeks
+          </p>
         </div>
         <div className="flex items-center gap-1 text-[11px] text-muted">
           <span>Less</span>
@@ -149,6 +165,8 @@ export function CalendarHeatmap({ activity }: CalendarHeatmapProps) {
                   rx={2}
                   fill={st.fill}
                   opacity={st.opacity}
+                  className="stats-cell"
+                  style={{ animationDelay: `${(w + d) * 12}ms` }}
                 >
                   {!cell.inFuture && (
                     <title>

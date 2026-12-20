@@ -100,4 +100,26 @@ describe('storage layer', () => {
     expect(result.trimmedRunsCount).toBe(10);
     spy.mockRestore();
   });
+
+  it('hydrates legacy v1 prefs missing lastFactoringSetup/lastAmcSetup without flagging corruption and persists contest mastery', () => {
+    const defaults = createDefaultState();
+    const legacyPrefs = {
+      themeId: defaults.prefs.themeId,
+      sound: defaults.prefs.sound,
+      reducedMotion: defaults.prefs.reducedMotion,
+      keypad: defaults.prefs.keypad,
+      lastSprintConfig: defaults.prefs.lastSprintConfig,
+      lastPracticeSetup: defaults.prefs.lastPracticeSetup,
+    };
+    localStorage.setItem(STORAGE_KEYS.prefs, JSON.stringify(legacyPrefs));
+
+    const { state, corruptedKeysReset } = loadPersistedState();
+    expect(corruptedKeysReset).toBe(false);
+    expect(state.prefs.lastFactoringSetup.scope).toEqual({ kind: 'all' });
+    expect(state.prefs.lastAmcSetup.scope).toEqual({ kind: 'all' });
+    expect(Object.keys(state.factoringMastery)).toHaveLength(7);
+    expect(Object.keys(state.amcMastery)).toHaveLength(6);
+    expect(Object.keys(state.carryMastery)).toHaveLength(5);
+    expect(state.prefs.lastCarrySetup.scaffoldMode).toBe('auto');
+  });
 });

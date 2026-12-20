@@ -62,4 +62,14 @@ describe('StatsScreen', () => {
     expect(screen.getByTestId('kpi-total-solved')).toHaveTextContent('0');
     expect(JSON.parse(localStorage.getItem(STORAGE_KEYS.runs) ?? '[]')).toEqual([]);
   });
+
+  it('uses xl symmetric TopBar grid for 7 tabs and wraps Session Archive filter pills cleanly', () => {
+    render(<App />);
+    const headerGrid = screen.getByRole('banner').firstElementChild;
+    expect(headerGrid?.className).toContain('xl:grid-cols-[1fr_auto_1fr]');
+    expect(headerGrid?.className).not.toContain('md:grid-cols-[1fr_auto_1fr]');
+
+    const filterGroup = screen.getByRole('group', { name: /filter runs/i });
+    expect(filterGroup.className).toContain('flex-wrap');
+  });
 });

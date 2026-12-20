@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react';
 import { NumericKeypad } from '../components/NumericKeypad';
 import {
   computeMasteryPercent,
@@ -59,13 +66,25 @@ const MUL_FAMILIES: readonly TrickFamilyId[] = [
   'squaring',
 ];
 
-function formatScopeLabel(scope: PracticeScope, timed: boolean, durationSeconds: number): string {
+const MASTERED_THRESHOLD = 80;
+
+function formatScopeLabel(
+  scope: PracticeScope,
+  timed: boolean,
+  durationSeconds: number,
+): string {
   const modeStr = timed ? `${durationSeconds}s` : 'Untimed';
   if (scope.kind === 'all') return `Practice • All 42 Tricks • ${modeStr}`;
   if (scope.kind === 'family') {
     return `Practice • ${TRICK_FAMILIES_BY_ID[scope.familyId].title} • ${modeStr}`;
   }
   return `Practice • ${TRICKS_BY_ID[scope.trickId].title} • ${modeStr}`;
+}
+
+function formatScopeBadge(scope: PracticeScope): string {
+  if (scope.kind === 'all') return 'All 42';
+  if (scope.kind === 'family') return TRICK_FAMILIES_BY_ID[scope.familyId].title;
+  return TRICKS_BY_ID[scope.trickId].title;
 }
 
 interface PracticeScreenProps {
@@ -98,6 +117,7 @@ export function PracticeScreen({
   const [mulSwitcher, setMulSwitcher] = useState<boolean>(
     () => practiceLaunch?.showMulFamilySwitcher ?? false,
   );
+  const [showScopeDrawer, setShowScopeDrawer] = useState(false);
   const [phase, setPhase] = useState<PracticePhase>('setup');
   const [trickFilter, setTrickFilter] = useState('');
 
@@ -303,7 +323,12 @@ export function PracticeScreen({
   }, [phase, finishSession]);
 
   const commitAttempt = useCallback(
-    (targetProblem: TrickProblem, hintsUsed: number, revealed: boolean, elapsedMs: number) => {
+    (
+      targetProblem: TrickProblem,
+      hintsUsed: number,
+      revealed: boolean,
+      elapsedMs: number,
+    ) => {
       const prevRec = localMasteryRef.current[targetProblem.trickId];
       if (!initialPctByTrickRef.current.has(targetProblem.trickId)) {
         initialPctByTrickRef.current.set(
@@ -411,7 +436,15 @@ export function PracticeScreen({
         setBuffer(nextBuf);
       }
     },
-    [phase, problem, hintsShown, buffer.length, commitAttempt, drawNextProblem, state.prefs.sound],
+    [
+      phase,
+      problem,
+      hintsShown,
+      buffer.length,
+      commitAttempt,
+      drawNextProblem,
+      state.prefs.sound,
+    ],
   );
 
   // Switch between the 3 multiplication families in-flight when launched from × slowest-op
@@ -447,7 +480,9 @@ export function PracticeScreen({
       const isOtherInput =
         target !== null &&
         target !== inputRef.current &&
-        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT');
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT');
       if (isOtherInput) return;
 
       if (phase === 'setup' || phase === 'summary') {
@@ -525,222 +560,300 @@ export function PracticeScreen({
     );
   }, [trickFilter]);
 
+  const scopePool = useMemo(() => getTricksForScope(setup.scope), [setup.scope]);
+  const scopeStats = useMemo(() => {
+    if (scopePool.length === 0) return { avgPct: 0, masteredCount: 0 };
+    let totalPct = 0;
+    let masteredCount = 0;
+    for (const trick of scopePool) {
+      const pct = computeMasteryPercent(state.mastery[trick.id]);
+      totalPct += pct;
+      if (pct >= MASTERED_THRESHOLD) masteredCount += 1;
+    }
+    return {
+      avgPct: Math.round(totalPct / scopePool.length),
+      masteredCount,
+    };
+  }, [scopePool, state.mastery]);
+
+  const marqueeSource = useMemo(() => {
+    if (setup.scope.kind === 'all') return ALL_TRICKS;
+    const base = scopePool;
+    const targetLen = 24;
+    const repeated = [...base];
+    while (repeated.length < targetLen) {
+      repeated.push(...base);
+    }
+    return repeated;
+  }, [setup.scope.kind, scopePool]);
+
   if ((phase === 'running' || phase === 'revealed') && problem) {
     const totalMs = setup.durationSeconds * 1000;
     const progressPct = setup.timed
       ? Math.max(0, Math.min(100, (remainingMs / totalMs) * 100))
       : 100;
     const remainingSec = Math.ceil(remainingMs / 1000);
+    const activeSec = setup.timed ? remainingSec : elapsedSec;
+    const clock = `${Math.floor(activeSec / 60)}:${String(activeSec % 60).padStart(2, '0')}`;
+    const kbd =
+      'rounded-md border border-border bg-surface px-2 py-0.5 font-mono text-xs text-muted';
 
     return (
       <section
         aria-label="Active Practice"
-        className={`flex flex-col justify-between overflow-hidden ${
-          zen ? 'fixed inset-0 z-30 bg-bg' : 'min-h-0 flex-1'
+        className={`flex flex-col overflow-hidden ${
+          zen ? 'fixed inset-0 z-30 bg-bg' : 'min-h-0 w-full flex-1'
         }`}
       >
-        <div>
-          <div className="h-[3px] w-full bg-surface-2 overflow-hidden">
-            <div className="h-full bg-accent" style={{ width: `${progressPct}%` }} />
-          </div>
-
-          {!zen ? (
-            <div className="mx-auto max-w-2xl px-4 pt-3">
-              {mulSwitcher && (
-                <div
-                  data-testid="mul-family-switcher"
-                  className="mb-2 flex flex-wrap items-center gap-1.5"
-                >
-                  {MUL_FAMILIES.map((famId) => {
-                    const active =
-                      setup.scope.kind === 'family' && setup.scope.familyId === famId;
-                    return (
-                      <button
-                        key={famId}
-                        type="button"
-                        onClick={() => switchMulFamily(famId)}
-                        aria-pressed={active}
-                        className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
-                          active
-                            ? 'border-accent bg-accent text-accent-fg'
-                            : 'border-border bg-surface-2 text-muted hover:text-text'
-                        }`}
-                      >
-                        {TRICK_FAMILIES_BY_ID[famId].title}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span
-                    data-testid="trick-hidden-badge"
-                    className="rounded border border-border bg-surface-2 px-2 py-0.5 font-mono text-[11px] text-muted"
-                  >
-                    {phase === 'revealed' && revealRecord
-                      ? TRICKS_BY_ID[revealRecord.problem.trickId].title
-                      : 'Trick hidden until solved'}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-3">
-                  <span className="font-mono text-xs tabular-nums text-muted">
-                    {setup.timed ? `${remainingSec}s` : `${elapsedSec}s`}
-                  </span>
-                  <span className="font-mono text-sm font-bold tabular-nums text-accent">
-                    {solvedCount} solved
-                  </span>
-                  <button
-                    type="button"
-                    onClick={finishSession}
-                    className="rounded border border-border bg-surface-2 px-2.5 py-1 text-xs font-medium text-text hover:border-accent"
-                  >
-                    End Session
-                  </button>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className="flex justify-end px-4 pt-3">
-              <button
-                type="button"
-                onClick={onExitZen}
-                className="rounded border border-border bg-surface px-2.5 py-1 font-mono text-xs text-muted opacity-70 hover:opacity-100"
-              >
-                Exit Zen (Z)
-              </button>
-            </div>
-          )}
+        {/* Hairline progress bar across the very top */}
+        <div className="h-[2px] w-full shrink-0 bg-surface-2">
+          <div
+            className="h-full bg-accent transition-[width] duration-200 ease-linear"
+            style={{ width: `${progressPct}%` }}
+          />
         </div>
 
-        <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col items-center justify-center px-4">
-          {phase === 'revealed' && revealRecord ? (
-            <div
-              data-testid="practice-reveal-card"
-              className="w-full max-w-md rounded-xl border border-accent bg-surface p-5"
+        {zen && (
+          <div className="flex justify-end px-4 pt-3">
+            <button
+              type="button"
+              onClick={onExitZen}
+              className="rounded border border-border bg-surface px-2.5 py-1 font-mono text-xs text-muted opacity-70 hover:opacity-100"
             >
-              <div className="flex items-center justify-between border-b border-border pb-3">
-                <div>
-                  <span className="font-mono text-[11px] uppercase tracking-wider text-accent">
-                    {TRICK_FAMILIES_BY_ID[revealRecord.problem.familyId].title}
-                  </span>
-                  <h2 className="text-base font-bold text-text">
-                    {TRICKS_BY_ID[revealRecord.problem.trickId].title}
-                  </h2>
-                </div>
-                <span className="font-mono text-xs text-muted">
-                  Mastery {revealRecord.masteryPercent}%
-                </span>
-              </div>
+              Exit Zen (Z)
+            </button>
+          </div>
+        )}
 
-              <div className="mt-3 font-mono text-2xl font-bold tabular-nums text-text">
-                {revealRecord.problem.display} ={' '}
-                <span className="text-accent">{revealRecord.problem.answer}</span>
-              </div>
-              <p className="mt-1 text-xs text-muted">
-                {TRICKS_BY_ID[revealRecord.problem.trickId].cue}
-              </p>
-
-              <ol className="mt-3 list-decimal space-y-1 pl-4 text-xs text-text">
-                {revealRecord.problem.hintSteps.map((step, i) => (
-                  <li key={i}>{step}</li>
-                ))}
-              </ol>
-
-              <button
-                type="button"
-                onClick={advanceAfterReveal}
-                className="mt-4 w-full rounded-md bg-accent py-2 text-xs font-semibold text-accent-fg"
-              >
-                Next Problem (Space / Enter)
-              </button>
-            </div>
-          ) : (
-            <>
-              {/* Non-blocking post-solve flash pill */}
-              <div className="mb-2 flex min-h-8 items-center justify-center">
-                {flashInfo && (
+        {/* Centered run column */}
+        <div className="flex min-h-0 flex-1 items-center justify-center px-4 sm:px-6">
+          <div className="w-full max-w-[40rem]">
+            {!zen && (
+              <div className="space-y-2.5">
+                {mulSwitcher && (
                   <div
-                    data-testid="post-solve-flash"
-                    className="rounded-full border border-success/50 bg-surface-2 px-3 py-1 text-xs text-text"
+                    data-testid="mul-family-switcher"
+                    className="flex flex-wrap items-center justify-center gap-1.5"
                   >
-                    <span className="font-semibold text-success">{flashInfo.trickTitle}</span>
-                    <span className="mx-1.5 text-muted">•</span>
-                    <span className="font-mono tabular-nums">{flashInfo.elapsedMs}ms</span>
-                    <span className="mx-1.5 text-muted">•</span>
-                    <span className="font-mono tabular-nums text-accent">
-                      {flashInfo.masteryPercent}%
-                    </span>
+                    {MUL_FAMILIES.map((famId) => {
+                      const active =
+                        setup.scope.kind === 'family' && setup.scope.familyId === famId;
+                      return (
+                        <button
+                          key={famId}
+                          type="button"
+                          onClick={() => switchMulFamily(famId)}
+                          aria-pressed={active}
+                          className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
+                            active
+                              ? 'border-accent bg-accent text-accent-fg'
+                              : 'border-border bg-surface-2 text-muted hover:text-text'
+                          }`}
+                        >
+                          {TRICK_FAMILIES_BY_ID[famId].title}
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
-              </div>
 
-              <div className="flex h-20 items-center justify-center">
-                <div
-                  data-testid="practice-problem-display"
-                  className="font-mono text-4xl font-bold tracking-tight tabular-nums text-text sm:text-5xl"
-                >
-                  {problem.display}
+                <div className="flex items-end justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-medium uppercase tracking-wider text-muted">
+                      {setup.timed ? 'Time' : 'Elapsed'}
+                    </div>
+                    <div
+                      className={`mt-1 font-mono text-2xl font-semibold tabular-nums sm:text-3xl ${
+                        setup.timed && remainingSec <= 10 ? 'text-danger' : 'text-text'
+                      }`}
+                    >
+                      {clock}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col items-center gap-1.5">
+                    <span
+                      data-testid="trick-hidden-badge"
+                      className="rounded-full border border-border bg-surface px-3 py-1 font-mono text-[11px] text-muted"
+                    >
+                      {phase === 'revealed' && revealRecord
+                        ? TRICKS_BY_ID[revealRecord.problem.trickId].title
+                        : 'Trick hidden until solved'}
+                    </span>
+                    {showKeypad && (
+                      <button
+                        type="button"
+                        onClick={finishSession}
+                        className="rounded border border-border bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-muted hover:text-text"
+                      >
+                        End Session
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="text-right">
+                    <div className="text-xs font-medium uppercase tracking-wider text-muted">
+                      Solved
+                    </div>
+                    <div className="mt-1 font-mono text-2xl font-semibold tabular-nums text-text sm:text-3xl">
+                      {solvedCount}
+                    </div>
+                  </div>
                 </div>
               </div>
+            )}
 
-              <div className="mt-3 flex h-16 w-full max-w-[16rem] items-center justify-center">
-                <label htmlFor="practice-answer-input" className="sr-only">
-                  Answer
-                </label>
-                <input
-                  ref={inputRef}
-                  id="practice-answer-input"
-                  data-testid="answer-input"
-                  type="text"
-                  inputMode={showKeypad ? 'none' : 'numeric'}
-                  readOnly={showKeypad}
-                  autoComplete="off"
-                  aria-label="Practice arithmetic answer"
-                  value={buffer}
-                  onChange={(e) => applyBufferInput(e.target.value)}
-                  className="h-14 w-full rounded-lg border-2 border-border bg-surface text-center font-mono text-3xl font-bold tabular-nums text-text focus:border-accent focus:outline-none"
-                />
-              </div>
-
-              {!showKeypad && (
-                <div className="mt-3 flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={hintsShown >= problem.hintSteps.length}
-                    onClick={triggerHint}
-                    className="rounded border border-border bg-surface-2 px-3 py-1 text-xs font-medium text-text hover:border-accent disabled:opacity-40"
-                  >
-                    Hint (H) • {problem.hintSteps.length - hintsShown} left
-                  </button>
-                  <button
-                    type="button"
-                    onClick={triggerReveal}
-                    className="rounded border border-border bg-surface-2 px-3 py-1 text-xs font-medium text-text hover:border-accent"
-                  >
-                    Reveal &amp; Next (R)
-                  </button>
+            {phase === 'revealed' && revealRecord ? (
+              <div
+                data-testid="practice-reveal-card"
+                className="mx-auto mt-8 w-full max-w-md rounded-xl border border-accent bg-surface p-5"
+              >
+                <div className="flex items-center justify-between border-b border-border pb-3">
+                  <div>
+                    <span className="font-mono text-[11px] uppercase tracking-wider text-accent">
+                      {TRICK_FAMILIES_BY_ID[revealRecord.problem.familyId].title}
+                    </span>
+                    <h2 className="text-base font-bold text-text">
+                      {TRICKS_BY_ID[revealRecord.problem.trickId].title}
+                    </h2>
+                  </div>
+                  <span className="font-mono text-xs text-muted">
+                    Mastery {revealRecord.masteryPercent}%
+                  </span>
                 </div>
-              )}
 
-              {hintsShown > 0 && (
-                <ol
-                  data-testid="practice-hints-list"
-                  aria-live="polite"
-                  className="mt-3 w-full max-w-md space-y-1 rounded-lg border border-border bg-surface p-3 text-xs text-text"
-                >
-                  {problem.hintSteps.slice(0, hintsShown).map((step, i) => (
-                    <li key={i}>
-                      <span className="mr-1.5 font-mono text-accent">{i + 1}.</span>
-                      {step}
-                    </li>
+                <div className="mt-3 font-mono text-2xl font-bold tabular-nums text-text">
+                  {revealRecord.problem.display} ={' '}
+                  <span className="text-accent">{revealRecord.problem.answer}</span>
+                </div>
+                <p className="mt-1 text-xs text-muted">
+                  {TRICKS_BY_ID[revealRecord.problem.trickId].cue}
+                </p>
+
+                <ol className="mt-3 list-decimal space-y-1 pl-4 text-xs text-text">
+                  {revealRecord.problem.hintSteps.map((step, i) => (
+                    <li key={i}>{step}</li>
                   ))}
                 </ol>
-              )}
-            </>
-          )}
+
+                <button
+                  type="button"
+                  onClick={advanceAfterReveal}
+                  className="mt-4 w-full rounded-md bg-accent py-2 text-xs font-semibold text-accent-fg"
+                >
+                  Next Problem (Space / Enter)
+                </button>
+              </div>
+            ) : (
+              <>
+                {/* Non-blocking post-solve flash pill */}
+                <div className="mt-4 flex min-h-8 items-center justify-center sm:mt-8">
+                  {flashInfo && (
+                    <div
+                      data-testid="post-solve-flash"
+                      className="rounded-full border border-success/50 bg-surface-2 px-3 py-1 text-xs text-text"
+                    >
+                      <span className="font-semibold text-success">
+                        {flashInfo.trickTitle}
+                      </span>
+                      <span className="mx-1.5 text-muted">•</span>
+                      <span className="font-mono tabular-nums">{flashInfo.elapsedMs}ms</span>
+                      <span className="mx-1.5 text-muted">•</span>
+                      <span className="font-mono tabular-nums text-accent">
+                        {flashInfo.masteryPercent}%
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Prompt (fixed height for zero layout shift) */}
+                <div className="mt-2 flex h-20 items-center justify-center sm:mt-4 sm:h-24">
+                  <div
+                    key={`${problem.display}-${solvedCount}`}
+                    data-testid="practice-problem-display"
+                    className="lp-pop whitespace-nowrap font-mono text-4xl font-semibold tracking-tight tabular-nums text-text sm:text-7xl"
+                  >
+                    {problem.display}
+                  </div>
+                </div>
+
+                {/* Underlined answer slot matching Sprint */}
+                <div className="mx-auto mt-3 w-full max-w-[20rem] sm:mt-6">
+                  <label htmlFor="practice-answer-input" className="sr-only">
+                    Answer
+                  </label>
+                  <input
+                    ref={inputRef}
+                    id="practice-answer-input"
+                    data-testid="answer-input"
+                    type="text"
+                    inputMode={showKeypad ? 'none' : 'numeric'}
+                    readOnly={showKeypad}
+                    autoComplete="off"
+                    aria-label="Practice arithmetic answer"
+                    placeholder="?"
+                    value={buffer}
+                    onChange={(e) => applyBufferInput(e.target.value)}
+                    className="h-16 w-full border-0 border-b-2 border-border bg-transparent text-center font-mono text-4xl font-semibold tabular-nums text-text caret-accent placeholder:text-muted/40 focus:border-accent focus:outline-none sm:h-20 sm:text-5xl"
+                  />
+                </div>
+
+                {hintsShown > 0 && (
+                  <ol
+                    data-testid="practice-hints-list"
+                    aria-live="polite"
+                    className="mx-auto mt-4 w-full max-w-md space-y-1 rounded-lg border border-border bg-surface p-3 text-xs text-text"
+                  >
+                    {problem.hintSteps.slice(0, hintsShown).map((step, i) => (
+                      <li key={i}>
+                        <span className="mr-1.5 font-mono text-accent">{i + 1}.</span>
+                        {step}
+                      </li>
+                    ))}
+                  </ol>
+                )}
+
+                {!zen && !showKeypad && (
+                  <div className="mt-10 flex flex-col items-center gap-4 text-sm text-muted">
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      <kbd className={kbd}>H</kbd>
+                      <span>hint ({problem.hintSteps.length - hintsShown})</span>
+                      <span className="px-1">·</span>
+                      <kbd className={kbd}>R</kbd>
+                      <span>reveal</span>
+                      <span className="px-1">·</span>
+                      <kbd className={kbd}>Esc</kbd>
+                      <span>end session</span>
+                    </div>
+                    <div className="flex items-center gap-6">
+                      <button
+                        type="button"
+                        disabled={hintsShown >= problem.hintSteps.length}
+                        onClick={triggerHint}
+                        className="rounded px-1 py-0.5 hover:text-text disabled:opacity-40"
+                      >
+                        Hint ({problem.hintSteps.length - hintsShown} left)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={triggerReveal}
+                        className="rounded px-1 py-0.5 hover:text-text"
+                      >
+                        Reveal &amp; Next
+                      </button>
+                      <button
+                        type="button"
+                        onClick={finishSession}
+                        className="rounded px-1 py-0.5 hover:text-text"
+                      >
+                        End Session
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
         </div>
 
         {showKeypad && phase === 'running' && (
@@ -821,7 +934,9 @@ export function PracticeScreen({
                     <span className="font-mono tabular-nums">
                       {d.beforePct}% → <strong className="text-accent">{d.afterPct}%</strong>
                       {diff !== 0 && (
-                        <span className={`ml-1.5 ${diff > 0 ? 'text-success' : 'text-warn'}`}>
+                        <span
+                          className={`ml-1.5 ${diff > 0 ? 'text-success' : 'text-warn'}`}
+                        >
                           ({diff > 0 ? `+${diff}%` : `${diff}%`})
                         </span>
                       )}
@@ -862,190 +977,508 @@ export function PracticeScreen({
     );
   }
 
-  // Setup Phase
+  // Setup Phase — Replicates Sprint Protocol UI
+  const protocolSummary = formatScopeLabel(
+    setup.scope,
+    setup.timed,
+    setup.durationSeconds,
+  )
+    .replace(/^Practice • /, '')
+    .replaceAll('•', '·');
+
   return (
     <section
       aria-label="Practice Setup"
-      className="mx-auto w-full max-w-2xl px-4 py-6 sm:py-10"
+      className="flex w-full flex-1 flex-col overflow-x-clip"
     >
-      <div className="rounded-xl border border-border bg-surface p-5 sm:p-6">
-        <div className="border-b border-border pb-4">
-          <h1 className="text-xl font-bold text-text">Adaptive Trick Practice</h1>
-          <p className="mt-0.5 text-xs text-muted">
-            Trick names stay hidden until solved. Press H for progressive step hints.
-          </p>
-        </div>
-
-        {/* Scope Mode */}
-        <div className="mt-5">
-          <span className="block text-xs font-semibold uppercase tracking-wider text-muted">
-            Scope
-          </span>
-          <div className="mt-2 grid grid-cols-3 gap-2">
-            {(
-              [
-                ['all', 'All 42 Mixed'],
-                ['family', 'By Family'],
-                ['trick', 'Single Trick'],
-              ] as const
-            ).map(([kind, label]) => {
-              const active = setup.scope.kind === kind;
-              return (
+      <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col px-4 py-6 sm:px-6">
+        {/* Compact Protocol Control Bar */}
+        <div className="mb-4">
+          <div className="mx-auto w-full max-w-2xl">
+            <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-border bg-surface px-3 py-2">
+              {/* Session Timing Pills */}
+              <div
+                className="flex items-center gap-0.5"
+                role="group"
+                aria-label="Session timing"
+              >
                 <button
-                  key={kind}
                   type="button"
-                  onClick={() => {
-                    if (kind === 'all') {
-                      setSetup((s) => ({ ...s, scope: { kind: 'all' } }));
-                    } else if (kind === 'family') {
-                      setSetup((s) => ({
-                        ...s,
-                        scope: {
-                          kind: 'family',
-                          familyId: s.scope.kind === 'family' ? s.scope.familyId : 'addition',
-                        },
-                      }));
-                    } else {
-                      setSetup((s) => ({
-                        ...s,
-                        scope: {
-                          kind: 'trick',
-                          trickId: s.scope.kind === 'trick' ? s.scope.trickId : ALL_TRICKS[0]!.id,
-                        },
-                      }));
-                    }
-                  }}
-                  aria-pressed={active}
-                  className={`rounded-md border py-2 text-xs font-medium ${
-                    active
-                      ? 'border-accent bg-accent text-accent-fg font-semibold'
-                      : 'border-border bg-surface-2 text-text hover:border-accent'
+                  aria-pressed={!setup.timed}
+                  onClick={() => setSetup((s) => ({ ...s, timed: false }))}
+                  className={`relative rounded-md px-2.5 py-1 font-mono text-xs font-medium transition-colors ${
+                    !setup.timed ? 'text-accent' : 'text-muted hover:text-text'
                   }`}
                 >
-                  {label}
+                  {!setup.timed && (
+                    <span className="absolute inset-0 rounded-md bg-surface-2" />
+                  )}
+                  <span className="relative z-10">Untimed</span>
                 </button>
-              );
-            })}
-          </div>
-
-          {setup.scope.kind === 'family' && (
-            <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
-              {TRICK_FAMILIES.map((fam) => {
-                const selected = setup.scope.kind === 'family' && setup.scope.familyId === fam.id;
-                const familyTricks = getTricksForScope({ kind: 'family', familyId: fam.id });
-                const avgPct = Math.round(
-                  familyTricks.reduce(
-                    (acc, t) => acc + computeMasteryPercent(state.mastery[t.id]),
-                    0,
-                  ) / familyTricks.length,
-                );
-                return (
-                  <button
-                    key={fam.id}
-                    type="button"
-                    onClick={() =>
-                      setSetup((s) => ({ ...s, scope: { kind: 'family', familyId: fam.id } }))
-                    }
-                    aria-pressed={selected}
-                    className={`rounded-md border p-2.5 text-left text-xs ${
-                      selected
-                        ? 'border-accent bg-surface-2 font-semibold text-text'
-                        : 'border-border bg-bg text-muted hover:text-text'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono text-accent">{fam.operationSymbol}</span>
-                      <span className="font-mono text-[11px]">{avgPct}%</span>
-                    </div>
-                    <div className="mt-1 text-text">{fam.title}</div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {setup.scope.kind === 'trick' && (
-            <div className="mt-3 space-y-2">
-              <input
-                type="search"
-                value={trickFilter}
-                onChange={(e) => setTrickFilter(e.target.value)}
-                placeholder="Filter 42 tricks..."
-                className="w-full rounded-md border border-border bg-bg px-3 py-1.5 text-xs text-text placeholder:text-muted"
-              />
-              <div className="max-h-44 overflow-y-auto rounded-md border border-border bg-bg divide-y divide-border">
-                {filteredTricks.map((t) => {
-                  const selected = setup.scope.kind === 'trick' && setup.scope.trickId === t.id;
+                {(
+                  [30, 60, 120, 180, 300] as const satisfies readonly SprintDurationSeconds[]
+                ).map((sec) => {
+                  const selected = setup.timed && setup.durationSeconds === sec;
                   return (
                     <button
-                      key={t.id}
+                      key={sec}
                       type="button"
+                      aria-pressed={selected}
                       onClick={() =>
-                        setSetup((s) => ({ ...s, scope: { kind: 'trick', trickId: t.id } }))
+                        setSetup((s) => ({ ...s, timed: true, durationSeconds: sec }))
                       }
-                      className={`flex w-full items-center justify-between px-3 py-2 text-left text-xs ${
-                        selected ? 'bg-surface-2 font-semibold text-accent' : 'text-text hover:bg-surface-2'
+                      className={`relative rounded-md px-2.5 py-1 font-mono text-xs font-medium tabular-nums transition-colors ${
+                        selected ? 'text-accent' : 'text-muted hover:text-text'
                       }`}
                     >
-                      <span>{t.title}</span>
-                      <span className="font-mono text-[11px] text-muted">
-                        {computeMasteryPercent(state.mastery[t.id])}%
-                      </span>
+                      {selected && (
+                        <span className="absolute inset-0 rounded-md bg-surface-2" />
+                      )}
+                      <span className="relative z-10">{sec}s</span>
                     </button>
                   );
                 })}
               </div>
-            </div>
-          )}
-        </div>
 
-        {/* Timing */}
-        <div className="mt-5">
-          <span className="block text-xs font-semibold uppercase tracking-wider text-muted">
-            Session Timing
-          </span>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setSetup((s) => ({ ...s, timed: false }))}
-              aria-pressed={!setup.timed}
-              className={`rounded-md border px-3 py-1.5 text-xs font-medium ${
-                !setup.timed
-                  ? 'border-accent bg-accent text-accent-fg font-semibold'
-                  : 'border-border bg-surface-2 text-text'
-              }`}
-            >
-              Untimed
-            </button>
-            {([30, 60, 120] as const satisfies readonly SprintDurationSeconds[]).map((sec) => {
-              const active = setup.timed && setup.durationSeconds === sec;
-              return (
-                <button
-                  key={sec}
-                  type="button"
-                  onClick={() => setSetup((s) => ({ ...s, timed: true, durationSeconds: sec }))}
-                  aria-pressed={active}
-                  className={`rounded-md border px-3 py-1.5 font-mono text-xs font-medium tabular-nums ${
-                    active
-                      ? 'border-accent bg-accent text-accent-fg font-semibold'
-                      : 'border-border bg-surface-2 text-text'
-                  }`}
+              <span
+                className="hidden h-4 w-px bg-border sm:inline-block"
+                aria-hidden="true"
+              />
+
+              {/* Scope Mode Pills + Target Drawer Toggle */}
+              <div
+                className="flex items-center gap-1"
+                role="group"
+                aria-label="Practice scope"
+              >
+                {(
+                  [
+                    ['all', 'Mixed'],
+                    ['family', 'Family'],
+                    ['trick', 'Single'],
+                  ] as const
+                ).map(([kind, label]) => {
+                  const active = setup.scope.kind === kind;
+                  return (
+                    <button
+                      key={kind}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => {
+                        if (kind === 'all') {
+                          setSetup((s) => ({ ...s, scope: { kind: 'all' } }));
+                          setShowScopeDrawer(false);
+                        } else if (kind === 'family') {
+                          setSetup((s) => ({
+                            ...s,
+                            scope: {
+                              kind: 'family',
+                              familyId:
+                                s.scope.kind === 'family'
+                                  ? s.scope.familyId
+                                  : 'addition',
+                            },
+                          }));
+                          setShowScopeDrawer(true);
+                        } else {
+                          setSetup((s) => ({
+                            ...s,
+                            scope: {
+                              kind: 'trick',
+                              trickId:
+                                s.scope.kind === 'trick'
+                                  ? s.scope.trickId
+                                  : ALL_TRICKS[0]!.id,
+                            },
+                          }));
+                          setShowScopeDrawer(true);
+                        }
+                      }}
+                      className={`relative rounded-md px-2 py-1 text-xs font-medium transition-colors ${
+                        active
+                          ? 'bg-surface-2 text-text'
+                          : 'text-muted hover:text-text'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <span
+                className="hidden h-4 w-px bg-border sm:inline-block"
+                aria-hidden="true"
+              />
+
+              <button
+                type="button"
+                aria-expanded={showScopeDrawer}
+                onClick={() => setShowScopeDrawer((v) => !v)}
+                className="flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium text-muted transition-colors hover:text-text"
+              >
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  width="24"
+                  height="24"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="h-3.5 w-3.5"
+                  aria-hidden="true"
                 >
-                  {sec}s
-                </button>
-              );
-            })}
+                  <line x1="21" x2="14" y1="4" y2="4" />
+                  <line x1="10" x2="3" y1="4" y2="4" />
+                  <line x1="21" x2="12" y1="12" y2="12" />
+                  <line x1="8" x2="3" y1="12" y2="12" />
+                  <line x1="21" x2="16" y1="20" y2="20" />
+                  <line x1="12" x2="3" y1="20" y2="20" />
+                  <line x1="14" x2="14" y1="2" y2="6" />
+                  <line x1="8" x2="8" y1="10" y2="14" />
+                  <line x1="16" x2="16" y1="18" y2="22" />
+                </svg>
+                <span>Target</span>
+                <span className="max-w-[9rem] truncate rounded bg-accent/15 px-1.5 py-0.5 font-mono text-[10px] text-accent">
+                  {formatScopeBadge(setup.scope)}
+                </span>
+              </button>
+            </div>
+
+            {/* Expandable Family / Single-Trick Picker Drawer */}
+            {showScopeDrawer && (
+              <div className="mt-2.5 space-y-3 rounded-xl border border-border bg-surface p-3.5 text-xs shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold uppercase tracking-wider text-muted">
+                    {setup.scope.kind === 'trick'
+                      ? 'Select Single Technique (42)'
+                      : 'Select Technique Family (6)'}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSetup((s) => ({
+                          ...s,
+                          scope: {
+                            kind: 'family',
+                            familyId:
+                              s.scope.kind === 'family' ? s.scope.familyId : 'addition',
+                          },
+                        }))
+                      }
+                      className={`rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+                        setup.scope.kind === 'family'
+                          ? 'border-accent bg-surface-2 text-accent'
+                          : 'border-border bg-bg text-muted hover:text-text'
+                      }`}
+                    >
+                      6 Families
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSetup((s) => ({
+                          ...s,
+                          scope: {
+                            kind: 'trick',
+                            trickId:
+                              s.scope.kind === 'trick'
+                                ? s.scope.trickId
+                                : ALL_TRICKS[0]!.id,
+                          },
+                        }))
+                      }
+                      className={`rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+                        setup.scope.kind === 'trick'
+                          ? 'border-accent bg-surface-2 text-accent'
+                          : 'border-border bg-bg text-muted hover:text-text'
+                      }`}
+                    >
+                      42 Tricks
+                    </button>
+                  </div>
+                </div>
+
+                {setup.scope.kind === 'trick' ? (
+                  <div className="space-y-2">
+                    <label htmlFor="practice-trick-filter" className="sr-only">
+                      Filter tricks
+                    </label>
+                    <input
+                      id="practice-trick-filter"
+                      type="search"
+                      value={trickFilter}
+                      onChange={(e) => setTrickFilter(e.target.value)}
+                      placeholder="Filter 42 tricks..."
+                      className="w-full rounded-md border border-border bg-bg px-3 py-1.5 text-xs text-text placeholder:text-muted focus:border-accent focus:outline-none"
+                    />
+                    <div className="max-h-48 divide-y divide-border overflow-y-auto rounded-md border border-border bg-bg">
+                      {filteredTricks.map((t) => {
+                        const selected =
+                          setup.scope.kind === 'trick' && setup.scope.trickId === t.id;
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => {
+                              setSetup((s) => ({
+                                ...s,
+                                scope: { kind: 'trick', trickId: t.id },
+                              }));
+                            }}
+                            className={`flex w-full items-center justify-between px-3 py-2 text-left text-xs transition-colors ${
+                              selected
+                                ? 'bg-surface-2 font-semibold text-accent'
+                                : 'text-text hover:bg-surface-2'
+                            }`}
+                          >
+                            <span>{t.title}</span>
+                            <span className="font-mono text-[11px] text-muted">
+                              {computeMasteryPercent(state.mastery[t.id])}%
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                    {TRICK_FAMILIES.map((fam) => {
+                      const selected =
+                        setup.scope.kind === 'family' && setup.scope.familyId === fam.id;
+                      const familyTricks = getTricksForScope({
+                        kind: 'family',
+                        familyId: fam.id,
+                      });
+                      const avgPct = Math.round(
+                        familyTricks.reduce(
+                          (acc, t) => acc + computeMasteryPercent(state.mastery[t.id]),
+                          0,
+                        ) / familyTricks.length,
+                      );
+                      return (
+                        <button
+                          key={fam.id}
+                          type="button"
+                          onClick={() =>
+                            setSetup((s) => ({
+                              ...s,
+                              scope: { kind: 'family', familyId: fam.id },
+                            }))
+                          }
+                          aria-pressed={selected}
+                          className={`rounded-md border p-2.5 text-left text-xs transition-colors ${
+                            selected
+                              ? 'border-accent bg-surface-2 font-semibold text-text'
+                              : 'border-border bg-bg text-muted hover:border-accent/50 hover:text-text'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="font-mono text-accent">
+                              {fam.operationSymbol}
+                            </span>
+                            <span className="font-mono text-[11px]">{avgPct}%</span>
+                          </div>
+                          <div className="mt-1 text-text">{fam.title}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
-        <div className="mt-6">
-          <button
-            type="button"
-            onClick={() => beginPractice(setup, mulSwitcher)}
-            className="w-full rounded-md bg-accent py-2.5 text-sm font-semibold text-accent-fg sm:w-auto sm:px-6"
-          >
-            Start Practice (Enter)
-          </button>
+        {/* Centered Practice Protocol Hero & Dual Marquee */}
+        <div className="relative flex w-full flex-1 flex-col items-center justify-center">
+          <div className="flex w-full flex-col items-center pb-10 pt-6">
+            <div className="w-full max-w-3xl">
+              <div className="flex items-center gap-3">
+                <span className="font-mono text-[11px] font-semibold text-accent">
+                  00
+                </span>
+                <span className="overflow-hidden">
+                  <span className="block whitespace-nowrap text-[11px] font-semibold uppercase tracking-[0.18em] text-muted">
+                    Practice Protocol
+                  </span>
+                </span>
+                <span className="relative h-px flex-1 overflow-hidden">
+                  <span className="stats-rule absolute inset-0 origin-left bg-border" />
+                </span>
+                <span className="whitespace-nowrap font-mono text-[11px] text-muted">
+                  {protocolSummary} · Adaptive
+                </span>
+              </div>
+            </div>
+
+            <div className="mt-10 flex w-full max-w-3xl flex-col items-center text-center sm:mt-14">
+              <h1 className="lp-rise text-4xl font-semibold tracking-tight text-text sm:text-6xl">
+                Pattern-first mastery.
+              </h1>
+              <p
+                className="lp-rise mt-2 text-2xl font-medium tracking-tight text-muted sm:text-4xl"
+                style={{ '--delay': '0.06s' } as CSSProperties}
+              >
+                Spot the cue. Unlock the shortcut.
+              </p>
+              <div
+                className="lp-rise mt-6 max-w-md"
+                style={{ '--delay': '0.12s' } as CSSProperties}
+              >
+                <p className="text-sm leading-relaxed text-muted">
+                  Trick names stay hidden until you solve. Step through dynamic hints with
+                  H, inspect full breakdowns with R, and let adaptive weighting target your
+                  weakest patterns.
+                </p>
+              </div>
+
+              <div
+                className="lp-rise mt-9"
+                style={{ '--delay': '0.18s' } as CSSProperties}
+              >
+                <button
+                  type="button"
+                  onClick={() => beginPractice(setup, mulSwitcher)}
+                  className="group relative inline-flex items-center gap-3 overflow-hidden rounded-lg bg-accent px-7 py-3.5 text-sm font-semibold text-accent-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-bg"
+                >
+                  <span>Start Practice</span>
+                  <span
+                    className="relative flex h-4 w-4 overflow-hidden"
+                    aria-hidden="true"
+                  >
+                    <svg
+                      xmlns="http://www.w3.org/2000/svg"
+                      width="24"
+                      height="24"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className="absolute h-4 w-4 transition-transform duration-300 group-hover:translate-x-5"
+                      aria-hidden="true"
+                    >
+                      <path d="M5 12h14" />
+                      <path d="m12 5 7 7-7 7" />
+                    </svg>
+                    <svg
+                      xmlns="http://www.w3.org/2000/svg"
+                      width="24"
+                      height="24"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className="absolute h-4 w-4 -translate-x-5 transition-transform duration-300 group-hover:translate-x-0"
+                      aria-hidden="true"
+                    >
+                      <path d="M5 12h14" />
+                      <path d="m12 5 7 7-7 7" />
+                    </svg>
+                  </span>
+                </button>
+              </div>
+
+              <div
+                className="lp-rise mt-6"
+                style={{ '--delay': '0.24s' } as CSSProperties}
+              >
+                <div className="flex flex-wrap items-center justify-center gap-4 text-xs text-muted">
+                  <span>
+                    Press{' '}
+                    <kbd className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[11px] text-text">
+                      Enter
+                    </kbd>{' '}
+                    to start
+                  </span>
+                  <span className="text-muted">•</span>
+                  <span>
+                    <kbd className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[11px] text-text">
+                      H
+                    </kbd>{' '}
+                    step hints
+                  </span>
+                  <span className="text-muted">•</span>
+                  <span className="font-mono tabular-nums">
+                    Scope Mastery:{' '}
+                    <span className="font-semibold text-text">
+                      {scopeStats.avgPct}%
+                    </span>{' '}
+                    ({scopeStats.masteredCount}/{scopePool.length})
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Dual Counter-Scrolling Worked Equations & Cue/Formula Marquees */}
+            <div
+              aria-hidden="true"
+              data-testid="practice-protocol-marquee"
+              className="lp-marquee-wrap relative left-1/2 mt-16 w-screen -translate-x-1/2 select-none"
+            >
+              <div className="border-y border-border bg-surface/40 py-4">
+                <div className="stats-marquee-mask overflow-hidden">
+                  <div
+                    className="lp-marquee"
+                    data-reverse="false"
+                    style={{ '--dur': '105s' } as CSSProperties}
+                  >
+                    {[0, 1].map((copy) => (
+                      <div key={copy} className="flex shrink-0 items-center">
+                        {marqueeSource.map((trick, idx) => {
+                          const ex = trick.workedExamples[idx % 2] ?? trick.workedExamples[0];
+                          return (
+                            <span
+                              key={`${copy}-${trick.id}-${idx}`}
+                              className="flex shrink-0 items-center font-mono text-xl font-semibold tracking-tight sm:text-2xl"
+                            >
+                              <span className="whitespace-nowrap">
+                                <span className="text-text">{ex.display}</span>
+                                <span className="mx-3 text-muted">=</span>
+                                <span className="text-accent">{ex.answer}</span>
+                              </span>
+                              <span className="mx-6 text-muted">·</span>
+                            </span>
+                          );
+                        })}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="border-b border-border py-2.5">
+                <div className="stats-marquee-mask overflow-hidden">
+                  <div
+                    className="lp-marquee"
+                    data-reverse="true"
+                    style={{ '--dur': '135s' } as CSSProperties}
+                  >
+                    {[0, 1].map((copy) => (
+                      <div key={copy} className="flex shrink-0 items-center">
+                        {marqueeSource.map((trick, idx) => (
+                          <span
+                            key={`${copy}-${trick.id}-${idx}`}
+                            className="flex shrink-0 items-center font-mono text-[11px] uppercase tracking-[0.2em] text-muted"
+                          >
+                            <span className="whitespace-nowrap">{trick.title}</span>
+                            <span className="mx-6 text-muted">—</span>
+                          </span>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </section>

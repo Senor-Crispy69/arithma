@@ -1,11 +1,23 @@
 import { useCallback, useEffect, useState } from 'react';
 
-export type ScreenId = 'sprint' | 'library' | 'practice' | 'stats';
+export type ScreenId =
+  | 'home'
+  | 'sprint'
+  | 'library'
+  | 'practice'
+  | 'carry'
+  | 'factoring'
+  | 'amc'
+  | 'stats';
 
 const SCREEN_HASHES: Record<ScreenId, string> = {
+  home: '#/',
   sprint: '#/sprint',
   library: '#/library',
   practice: '#/practice',
+  carry: '#/carry',
+  factoring: '#/factoring',
+  amc: '#/amc',
   stats: '#/stats',
 };
 
@@ -13,13 +25,17 @@ export function parseHashScreen(hash: string): ScreenId {
   const clean = hash.replace(/^#\/?/, '').toLowerCase();
   if (clean === 'library') return 'library';
   if (clean === 'practice') return 'practice';
+  if (clean === 'carry') return 'carry';
+  if (clean === 'factoring') return 'factoring';
+  if (clean === 'amc') return 'amc';
   if (clean === 'stats') return 'stats';
-  return 'sprint';
+  if (clean === 'sprint') return 'sprint';
+  return 'home';
 }
 
 export function useHashRoute(): [ScreenId, (next: ScreenId) => void] {
   const [screen, setScreen] = useState<ScreenId>(() =>
-    typeof window !== 'undefined' ? parseHashScreen(window.location.hash) : 'sprint',
+    typeof window !== 'undefined' ? parseHashScreen(window.location.hash) : 'home',
   );
 
   useEffect(() => {
