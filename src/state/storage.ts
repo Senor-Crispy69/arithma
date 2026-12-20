@@ -79,16 +79,16 @@ export interface PersistedState {
 }
 
 export const STORAGE_KEYS = {
-  prefs: 'calx.v1.prefs',
-  runs: 'calx.v1.runs',
-  pbs: 'calx.v1.pbs',
-  opStats: 'calx.v1.opStats',
-  mastery: 'calx.v1.mastery',
-  factoringMastery: 'calx.v1.factoringMastery',
-  amcMastery: 'calx.v1.amcMastery',
-  carryMastery: 'calx.v1.carryMastery',
-  activity: 'calx.v1.activity',
-  meta: 'calx.v1.meta',
+  prefs: 'arithma.v1.prefs',
+  runs: 'arithma.v1.runs',
+  pbs: 'arithma.v1.pbs',
+  opStats: 'arithma.v1.opStats',
+  mastery: 'arithma.v1.mastery',
+  factoringMastery: 'arithma.v1.factoringMastery',
+  amcMastery: 'arithma.v1.amcMastery',
+  carryMastery: 'arithma.v1.carryMastery',
+  activity: 'arithma.v1.activity',
+  meta: 'arithma.v1.meta',
 } as const;
 
 export const MAX_STORED_RUNS = 500;
@@ -399,10 +399,31 @@ function safeParseKey<T>(
   }
 }
 
+const LEGACY_KEY_PREFIX = 'calx.v1.';
+const KEY_PREFIX = 'arithma.v1.';
+
+/** Copies data saved under the app's former name (calx.v1.*) to the current keys, once. */
+export function migrateLegacyStorageKeys(): void {
+  try {
+    for (const key of Object.values(STORAGE_KEYS)) {
+      const legacyKey = LEGACY_KEY_PREFIX + key.slice(KEY_PREFIX.length);
+      const legacyValue = localStorage.getItem(legacyKey);
+      if (legacyValue === null) continue;
+      if (localStorage.getItem(key) === null) {
+        localStorage.setItem(key, legacyValue);
+      }
+      localStorage.removeItem(legacyKey);
+    }
+  } catch {
+    // Storage unavailable; nothing to migrate
+  }
+}
+
 export function loadPersistedState(): {
   state: PersistedState;
   corruptedKeysReset: boolean;
 } {
+  migrateLegacyStorageKeys();
   const defaults = createDefaultState();
   let corrupted = false;
 

@@ -29,7 +29,7 @@ import type {
   TopicMasteryRecord,
 } from '../engine/types';
 import { useKeypadVisible } from '../hooks/useKeypadVisible';
-import { useCalxStore } from '../state/store';
+import { useArithmaStore } from '../state/store';
 import { readSeedFromUrl } from '../utils/seed';
 import { soundEngine } from '../utils/sound';
 
@@ -103,7 +103,7 @@ export function FactoringScreen({
     updatePrefs,
     updateFactoringMastery,
     recordPracticeSession,
-  } = useCalxStore();
+  } = useArithmaStore();
 
   const showKeypad = useKeypadVisible(state.prefs.keypad);
 

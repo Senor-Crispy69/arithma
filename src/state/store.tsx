@@ -295,7 +295,7 @@ function storeReducer(state: StoreInternalState, action: StoreAction): StoreInte
   }
 }
 
-interface CalxStoreContextValue {
+interface ArithmaStoreContextValue {
   state: PersistedState;
   corruptedNotice: boolean;
   storageFailed: boolean;
@@ -327,7 +327,7 @@ interface CalxStoreContextValue {
   dismissCorruptedNotice: () => void;
 }
 
-const CalxStoreContext = createContext<CalxStoreContextValue | null>(null);
+const ArithmaStoreContext = createContext<ArithmaStoreContextValue | null>(null);
 
 function createInitialInternalState(): StoreInternalState {
   const { state, corruptedKeysReset } = loadPersistedState();
@@ -339,7 +339,7 @@ function createInitialInternalState(): StoreInternalState {
   };
 }
 
-export function CalxStoreProvider({ children }: { children: ReactNode }) {
+export function ArithmaStoreProvider({ children }: { children: ReactNode }) {
   const [internal, dispatch] = useReducer(
     storeReducer,
     undefined,
@@ -517,7 +517,7 @@ export function CalxStoreProvider({ children }: { children: ReactNode }) {
     dispatch({ type: 'DISMISS_CORRUPTED_NOTICE' });
   }, []);
 
-  const value = useMemo<CalxStoreContextValue>(
+  const value = useMemo<ArithmaStoreContextValue>(
     () => ({
       state: internal.persisted,
       corruptedNotice: internal.corruptedNotice,
@@ -557,15 +557,15 @@ export function CalxStoreProvider({ children }: { children: ReactNode }) {
   );
 
   return (
-    <CalxStoreContext.Provider value={value}>{children}</CalxStoreContext.Provider>
+    <ArithmaStoreContext.Provider value={value}>{children}</ArithmaStoreContext.Provider>
   );
 }
 
 // eslint-disable-next-line react-refresh/only-export-components
-export function useCalxStore(): CalxStoreContextValue {
-  const ctx = useContext(CalxStoreContext);
+export function useArithmaStore(): ArithmaStoreContextValue {
+  const ctx = useContext(ArithmaStoreContext);
   if (!ctx) {
-    throw new Error('useCalxStore must be used inside CalxStoreProvider');
+    throw new Error('useArithmaStore must be used inside ArithmaStoreProvider');
   }
   return ctx;
 }

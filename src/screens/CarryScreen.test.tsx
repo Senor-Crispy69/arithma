@@ -7,18 +7,18 @@ import {
   generateCarryProblem,
 } from '../engine/carry';
 import { createRng } from '../engine/rng';
-import { CalxStoreProvider } from '../state/store';
+import { ArithmaStoreProvider } from '../state/store';
 import { CarryScreen } from './CarryScreen';
 
 function renderCarryScreen() {
   return render(
-    <CalxStoreProvider>
+    <ArithmaStoreProvider>
       <CarryScreen
         zen={false}
         onExitZen={() => {}}
         onRunActiveChange={() => {}}
       />
-    </CalxStoreProvider>,
+    </ArithmaStoreProvider>,
   );
 }
 

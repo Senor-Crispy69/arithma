@@ -33,7 +33,7 @@ async function solvePracticeProblem(page: Page) {
   await page.keyboard.type(String(ans));
 }
 
-test.describe('CALX End-to-End Suite', () => {
+test.describe('Arithma End-to-End Suite', () => {
   test('1. Seeded 30s Sprint auto-submits via keyboard, sets PB, and routes slowest op to Practice', async ({
     page,
   }) => {

@@ -1,8 +1,8 @@
-# CALX — Tactile Mental-Math Studio
+# Arithma — Tactile Mental-Math Studio
 
 > *Precision arithmetic at keystroke speed.*
 
-CALX is a local-only, offline-ready mental-math training studio built with React 19, Vite, TypeScript, and Tailwind CSS v4.
+Arithma is a local-only, offline-ready mental-math training studio built with React 19, Vite, TypeScript, and Tailwind CSS v4.
 
 ## Features
 - **Sprint Mode:** Zetamac-style timed arithmetic (`+`, `−`, `×`, `÷`) across `30s`, `60s`, and `120s` with instant keystroke auto-submit, custom range presets (`Standard`, `Gentle`, `Heavy`, `Custom`), config-fingerprinted Personal Bests, per-operation latency breakdown, and one-click slowest-operation Practice routing.
@@ -13,7 +13,7 @@ CALX is a local-only, offline-ready mental-math training studio built with React
 
 ## Architecture
 - `src/engine/` — Pure TypeScript math, RNG, scoring, 42 tricks, mastery, and export modules (isolated from React/DOM via ESLint `no-restricted-imports` & `no-restricted-globals`).
-- `src/state/` — React Context/Reducer store synced to versioned `localStorage` (`calx.v1.*`).
+- `src/state/` — React Context/Reducer store synced to versioned `localStorage` (`arithma.v1.*`).
 - `src/screens/` & `src/components/` — Accessible, zero-layout-shift studio UI and custom SVG visualizations.
 
 ## Commands

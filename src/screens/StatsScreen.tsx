@@ -10,7 +10,7 @@ import {
   serializeBackupJson,
   serializeRunsCsv,
   type BackupImportSummary,
-  type CalxBackupPayload,
+  type ArithmaBackupPayload,
 } from '../engine/export';
 import { FACTORING_TOPICS } from '../engine/factoring';
 import { computeMasteryPercent, mapSlowestOperationToPractice } from '../engine/mastery';
@@ -22,7 +22,7 @@ import type {
   PracticeSetup,
   SprintDurationSeconds,
 } from '../engine/types';
-import { useCalxStore } from '../state/store';
+import { useArithmaStore } from '../state/store';
 import type { PersistedState } from '../state/storage';
 
 const MASTERED_THRESHOLD = 80;
@@ -52,7 +52,7 @@ interface StatsScreenProps {
 }
 
 export function StatsScreen({ onGoSprint, onLaunchPractice }: StatsScreenProps) {
-  const { state, restoreBackup, resetAllData } = useCalxStore();
+  const { state, restoreBackup, resetAllData } = useArithmaStore();
 
   const [showCustomPBs, setShowCustomPBs] = useState(false);
   const [showTrickBreakdown, setShowTrickBreakdown] = useState(false);
@@ -62,7 +62,7 @@ export function StatsScreen({ onGoSprint, onLaunchPractice }: StatsScreenProps) 
   const [confirmReset, setConfirmReset] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
   const [pendingImport, setPendingImport] = useState<{
-    payload: CalxBackupPayload;
+    payload: ArithmaBackupPayload;
     summary: BackupImportSummary;
   } | null>(null);
   const [importSuccessNotice, setImportSuccessNotice] = useState<string | null>(null);
@@ -119,12 +119,12 @@ export function StatsScreen({ onGoSprint, onLaunchPractice }: StatsScreenProps) 
 
   const handleExportCsv = () => {
     const csv = serializeRunsCsv(state.runs);
-    triggerDownload(`calx-runs-${todayKey}.csv`, csv, 'text/csv;charset=utf-8');
+    triggerDownload(`arithma-runs-${todayKey}.csv`, csv, 'text/csv;charset=utf-8');
   };
 
   const handleExportJson = () => {
     const json = serializeBackupJson(state);
-    triggerDownload(`calx-backup-${todayKey}.json`, json, 'application/json');
+    triggerDownload(`arithma-backup-${todayKey}.json`, json, 'application/json');
   };
 
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {

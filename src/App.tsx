@@ -16,7 +16,7 @@ import { PracticeScreen } from './screens/PracticeScreen';
 import { SprintScreen } from './screens/SprintScreen';
 import { StatsScreen } from './screens/StatsScreen';
 import type { SoundMode } from './state/storage';
-import { CalxStoreProvider, useCalxStore } from './state/store';
+import { ArithmaStoreProvider, useArithmaStore } from './state/store';
 import { getNextThemeId } from './themes/themes';
 import { soundEngine } from './utils/sound';
 
@@ -29,7 +29,7 @@ function StudioShell() {
     launchPractice,
     resetAllData,
     dismissCorruptedNotice,
-  } = useCalxStore();
+  } = useArithmaStore();
 
   const [screen, navigate] = useHashRoute();
   const [zen, setZen] = useState(false);
@@ -322,8 +322,8 @@ function StudioShell() {
 
 export function App() {
   return (
-    <CalxStoreProvider>
+    <ArithmaStoreProvider>
       <StudioShell />
-    </CalxStoreProvider>
+    </ArithmaStoreProvider>
   );
 }

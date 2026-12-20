@@ -80,7 +80,7 @@ export function TopBar({
             type="button"
             onClick={() => onNavigate('home')}
             className="flex items-center gap-3 rounded-lg p-1 pr-2 text-left transition-colors hover:bg-surface-2"
-            aria-label="CALX Home"
+            aria-label="Arithma Home"
           >
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border bg-surface">
               <svg width="18" height="18" viewBox="0 0 64 64" fill="none" aria-hidden="true">
@@ -90,7 +90,7 @@ export function TopBar({
                 <path d="M37 38h14M37 48h14" stroke="var(--text)" strokeWidth="5" strokeLinecap="square" />
               </svg>
             </span>
-            <span className="hidden text-base font-semibold tracking-tight text-text sm:inline">CALX</span>
+            <span className="hidden text-base font-semibold tracking-tight text-text sm:inline">Arithma</span>
           </button>
         </div>
 

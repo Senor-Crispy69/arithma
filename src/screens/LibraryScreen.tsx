@@ -14,14 +14,14 @@ import type {
   TrickFamilyId,
   TrickProblem,
 } from '../engine/types';
-import { useCalxStore } from '../state/store';
+import { useArithmaStore } from '../state/store';
 
 interface LibraryScreenProps {
   onPracticeTrick: (setup: PracticeSetup) => void;
 }
 
 export function LibraryScreen({ onPracticeTrick }: LibraryScreenProps) {
-  const { state } = useCalxStore();
+  const { state } = useArithmaStore();
   const [query, setQuery] = useState('');
   const [selectedFamily, setSelectedFamily] = useState<TrickFamilyId | 'all'>('all');
   const [activeTrickId, setActiveTrickId] = useState<TrickDefinition['id'] | null>(null);

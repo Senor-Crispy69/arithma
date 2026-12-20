@@ -1,14 +1,14 @@
-# CALX — Tactile Mental-Math Studio: Design Specification
+# Arithma — Tactile Mental-Math Studio: Design Specification
 
 **Date:** 2026-12-17  
-**Brand Name:** **CALX** (Latin root of *calculus* — "pebble / counter"; tagline: *"Precision arithmetic at keystroke speed."*)  
+**Brand Name:** **Arithma** (from Greek *arithmos*, "number"; tagline: *"Precision arithmetic at keystroke speed."*)  
 **Target Stack:** React 19 + Vite + TypeScript (strict) + Tailwind CSS v4 + Vitest + `vite-plugin-pwa`, local-only (`localStorage`), offline-capable PWA, Vercel-ready.
 
 ---
 
 ## 1. Intent & Why
 
-CALX is a precision mental-math training studio built for speed-arithmetic practitioners, students, engineers, and puzzle enthusiasts who want two complementary skills in one distraction-free workspace:
+Arithma is a precision mental-math training studio built for speed-arithmetic practitioners, students, engineers, and puzzle enthusiasts who want two complementary skills in one distraction-free workspace:
 1. **Raw reflexive speed** on core arithmetic (`+`, `−`, `×`, `÷`) via high-cadence timed Sprints with instant auto-submission and bottleneck diagnostics.
 2. **Pattern recognition & algorithmic shortcuts** via a curated 42-trick Mental-Math Library and an adaptive Practice drill mode that hides the trick name until solved, offers progressive step hints (`H`), and tracks continuous `0–100%` mastery per trick.
 
@@ -43,7 +43,7 @@ The experience follows a **Kinetic Monochrome Studio** persona: strictly **black
 ## 3. Constraints
 
 - **Tech Stack:** React + Vite + TypeScript (`strict: true`, `noUncheckedIndexedAccess: true`) + Tailwind CSS v4.
-- **Persistence:** Versioned `localStorage` under namespace `calx.v1.*` with safe JSON parsing, schema validation, and graceful fallback if storage is full or corrupted.
+- **Persistence:** Versioned `localStorage` under namespace `arithma.v1.*` with safe JSON parsing, schema validation, and graceful fallback if storage is full or corrupted.
 - **Offline-First Fonts & Assets:** Bundle variable fonts locally via `@fontsource-variable/inter` and `@fontsource-variable/jetbrains-mono` (or local `.woff2` assets) so offline PWA loads have identical typography with zero Google Fonts network dependency.
 - **Repository Handling:** Start completely clean on disk in `/Users/gillianbaldwin/arithma`, committing fresh staged milestones without restoring prior deleted files.
 - **Staged Delivery:** Build in discrete stages and run `npm test` (Vitest) + `npm run build` (`tsc -b && vite build`) after every stage before advancing.
@@ -208,8 +208,8 @@ Each `TrickDefinition` includes:
   - Per-Trick Mastery & Speed: grouped by the 6 families showing each trick's `0–100%` progress bar/ring, clean solves, and mean speed, clickable to jump straight into drilling that trick.
 - **Recent Runs Table:** Last 25 Sprint & Practice runs with timestamp, mode/config label, problems solved, average latency, and PB badge.
 - **Portability & Reset:**
-  - `Export CSV`: downloads `calx-runs-YYYY-MM-DD.csv` (one row per completed run with ISO date, mode, duration, config/scope, solved, avgMs, slowestOp/hints).
-  - `Export JSON`: downloads `calx-backup-YYYY-MM-DD.json` containing full versioned state snapshot (`schemaVersion: 1`, preferences, runs, PBs, trickMastery, dailyActivity).
+  - `Export CSV`: downloads `arithma-runs-YYYY-MM-DD.csv` (one row per completed run with ISO date, mode, duration, config/scope, solved, avgMs, slowestOp/hints).
+  - `Export JSON`: downloads `arithma-backup-YYYY-MM-DD.json` containing full versioned state snapshot (`schemaVersion: 1`, preferences, runs, PBs, trickMastery, dailyActivity).
   - `Import JSON`: validates schema before restoring/replacing state with confirmation.
   - `Reset Data`: two-step guarded confirmation ("Click again to permanently clear local history") to prevent accidental wipes.
 
@@ -280,13 +280,13 @@ Each `TrickDefinition` includes:
 ### 5.8 Persistence Schema (`src/state/storage.ts`)
 | Key | Contents | Bound |
 | :--- | :--- | :--- |
-| `calx.v1.prefs` | `{ themeId: 'ink' \| 'paper', sound: 'off' \| 'subtle' \| 'on', motion: 'absurd' \| 'full' \| 'calm' \| 'still', reducedMotion: 'auto' \| 'on' \| 'off', keypad: 'auto' \| 'always' \| 'never', lastSprintConfig, lastPracticeSetup }` | 1 record |
-| `calx.v1.runs` | `SessionRecord[]` (`{ id, mode: 'sprint' \| 'practice', startedAt (ISO), durationMs, configLabel, fingerprint?, scope?, solvedCount, avgMs, perOpAvgMs?, slowestOp?, hintsUsed?, reveals?, isPB }`), newest first | last **500** runs (oldest trimmed) |
-| `calx.v1.pbs` | `Record<fingerprint, PersonalBestRecord>` | unbounded (small) |
-| `calx.v1.opStats` | per-operation lifetime `{ solved, totalMs }` for `+ − × ÷` | 4 records |
-| `calx.v1.mastery` | `Record<TrickId, TrickMasteryRecord>` | 42 records |
-| `calx.v1.activity` | `DailyActivityMap` = `Record<'YYYY-MM-DD', { problems, sessions }>` | last **400** days |
-| `calx.v1.meta` | `{ schemaVersion: 1, createdAt }` | 1 record |
+| `arithma.v1.prefs` | `{ themeId: 'ink' \| 'paper', sound: 'off' \| 'subtle' \| 'on', motion: 'absurd' \| 'full' \| 'calm' \| 'still', reducedMotion: 'auto' \| 'on' \| 'off', keypad: 'auto' \| 'always' \| 'never', lastSprintConfig, lastPracticeSetup }` | 1 record |
+| `arithma.v1.runs` | `SessionRecord[]` (`{ id, mode: 'sprint' \| 'practice', startedAt (ISO), durationMs, configLabel, fingerprint?, scope?, solvedCount, avgMs, perOpAvgMs?, slowestOp?, hintsUsed?, reveals?, isPB }`), newest first | last **500** runs (oldest trimmed) |
+| `arithma.v1.pbs` | `Record<fingerprint, PersonalBestRecord>` | unbounded (small) |
+| `arithma.v1.opStats` | per-operation lifetime `{ solved, totalMs }` for `+ − × ÷` | 4 records |
+| `arithma.v1.mastery` | `Record<TrickId, TrickMasteryRecord>` | 42 records |
+| `arithma.v1.activity` | `DailyActivityMap` = `Record<'YYYY-MM-DD', { problems, sessions }>` | last **400** days |
+| `arithma.v1.meta` | `{ schemaVersion: 1, createdAt }` | 1 record |
 
 - Reads are `safeParse` + structural validators. A corrupt or invalid key is reset to its default on its own (other keys stay intact) and a one-time non-blocking toast says "Some saved data was unreadable and was reset."
 - Writes are debounced (≤ 250ms) and wrapped in `try/catch`. On `QuotaExceededError` the runs log is trimmed by half and the write retried once. If it still fails, the app keeps working in memory and shows a persistent "Progress is not being saved" banner.

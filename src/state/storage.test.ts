@@ -21,6 +21,16 @@ describe('storage layer', () => {
     expect(state.prefs.lastSprintConfig.durationSeconds).toBe(120);
   });
 
+  it('migrates data saved under the former calx.v1.* keys to arithma.v1.*', () => {
+    const activity = { '2026-12-01': { problems: 12, sessions: 1 } };
+    localStorage.setItem('calx.v1.activity', JSON.stringify(activity));
+    const { state, corruptedKeysReset } = loadPersistedState();
+    expect(corruptedKeysReset).toBe(false);
+    expect(state.activity).toEqual(activity);
+    expect(localStorage.getItem('arithma.v1.activity')).toBe(JSON.stringify(activity));
+    expect(localStorage.getItem('calx.v1.activity')).toBeNull();
+  });
+
   it('resets only the corrupted key while preserving sibling valid keys', () => {
     const defaults = createDefaultState();
     defaults.prefs.themeId = 'midnight-cyan';

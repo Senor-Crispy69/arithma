@@ -606,7 +606,7 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
               className="lp-rise mt-6 max-w-[38rem] text-[clamp(1rem,1.25vw,1.25rem)] leading-relaxed text-muted"
               style={{ '--delay': '0.24s' } as CssVars}
             >
-              CALX is a tactile mental-math studio. Race the clock on core arithmetic, then learn the
+              Arithma is a tactile mental-math studio. Race the clock on core arithmetic, then learn the
               42 shortcuts that make hard problems feel obvious — with hints, mastery tracking and
               zero distractions.
             </p>

@@ -1,4 +1,4 @@
-# CALX Carry Protocol — Design Specification
+# Arithma Carry Protocol — Design Specification
 
 **Date:** 2026-12-20
 **Status:** Draft — Awaiting User Approval
@@ -21,11 +21,11 @@ The **Carry Protocol** (`#/carry`) isolates and rewires this exact bottleneck by
 ## 2. Goals, Non-Goals & Anti-Goals
 
 ### Goals
-- Dedicated **`Carry`** Protocol tab (`#/carry`) matching CALX's Sprint/Practice/Factoring/AMC visual studio shell.
+- Dedicated **`Carry`** Protocol tab (`#/carry`) matching Arithma's Sprint/Practice/Factoring/AMC visual studio shell.
 - **5-Rung Addition Carry Ladder** progressing from clean-10 2-digit carries (`37 + 83`) to 9-ripple chain carries (`197 + 286`).
 - **3-Stage Scaffolding Fade** (`Auto-Fade` by mastery threshold, plus manual override pills `Split-Beat`, `Ghost +1`, `Raw`).
 - Instant zero-`Enter` digit auto-submit on every micro-beat and final answer, desktop keyboard + mobile `NumericKeypad` (`375×667` zero-scroll).
-- Per-rung mastery tracking (`0–100%`), `H` hint steps, `R` full breakdown reveal, and persisted `calx.v1.carryMastery` history.
+- Per-rung mastery tracking (`0–100%`), `H` hint steps, `R` full breakdown reveal, and persisted `arithma.v1.carryMastery` history.
 
 ### Non-Goals
 - Multiplication carries or subtraction borrows in v1 *(Our Call: keep the trainer laser-focused on addition carrying first so every rung builds one unified reflex).*
@@ -40,7 +40,7 @@ The **Carry Protocol** (`#/carry`) isolates and rewires this exact bottleneck by
 
 1. **Approach 1 — Dedicated `Carry` Protocol with 3-Stage Scaffolding Fade (Selected)**
    - Dedicated Top-Bar tab (`#/carry`), 5-rung carry ladder, interactive 2-beat micro-inputs that fade into a Ghost `+1` visual cue and then into Raw single-box recall as mastery increases.
-   - *Trade-off:* Adds a new screen (`CarryScreen.tsx`), pure engine module (`src/engine/carry/`), and `calx.v1.carryMastery` storage key, in exchange for directly training and fading the cognitive micro-steps.
+   - *Trade-off:* Adds a new screen (`CarryScreen.tsx`), pure engine module (`src/engine/carry/`), and `arithma.v1.carryMastery` storage key, in exchange for directly training and fading the cognitive micro-steps.
 2. **Approach 2 — Embed Carry Tricks Inside `Practice` & `Tricks` (Rejected)**
    - Adds static carry cards to the 42-trick library and `Practice` mode.
    - *Why rejected:* `Practice` only supports a single final-answer input with text hints; it cannot provide split-beat micro-inputs or progressive visual scaffolding fade.
@@ -111,7 +111,7 @@ Users can leave scaffolding on **`Auto`** (driven by the active rung's mastery %
 ## 5. Constraints & Persistence
 
 - **Pure Engine Boundary:** `src/engine/carry/` has zero React, DOM, or storage imports (enforced by `eslint.config.js`).
-- **Backward-Compatible Storage:** Adds `calx.v1.carryMastery` (`Record<CarryRungId, TopicMasteryRecord<CarryRungId>>`) and `prefs.lastCarrySetup`, hydrating safely when loading older `calx.v1.*` profiles or JSON backups. Session mode extends `SessionMode` with `'carry'`.
+- **Backward-Compatible Storage:** Adds `arithma.v1.carryMastery` (`Record<CarryRungId, TopicMasteryRecord<CarryRungId>>`) and `prefs.lastCarrySetup`, hydrating safely when loading older `arithma.v1.*` profiles or JSON backups. Session mode extends `SessionMode` with `'carry'`.
 - **Navigation & Accessibility:** Adds `Carry` to `TopBar.tsx` (`1–7` shortcuts), `HomeScreen.tsx`, and `StatsScreen.tsx`, maintaining zero Axe WCAG 2.1 AA violations in light/dark themes and zero vertical/horizontal overflow with `NumericKeypad` on `375×667` mobile viewports.
 
 ---

@@ -25,7 +25,7 @@ import type {
 } from '../engine/types';
 import { NumericKeypad } from '../components/NumericKeypad';
 import { useKeypadVisible } from '../hooks/useKeypadVisible';
-import { useCalxStore } from '../state/store';
+import { useArithmaStore } from '../state/store';
 import { readSeedFromUrl } from '../utils/seed';
 import { soundEngine } from '../utils/sound';
 
@@ -58,7 +58,7 @@ export function SprintScreen({
   onRunActiveChange,
   onNavigatePractice,
 }: SprintScreenProps) {
-  const { state, updatePrefs, recordSprintRun } = useCalxStore();
+  const { state, updatePrefs, recordSprintRun } = useArithmaStore();
   const showKeypad = useKeypadVisible(state.prefs.keypad);
 
   const [config, setConfig] = useState<SprintConfig>(() => state.prefs.lastSprintConfig);

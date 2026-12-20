@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Build the dedicated `Carry` Protocol (`#/carry`) with a 5-rung addition-carry ladder, interactive Split-Beat micro-step scaffolding (`Anchor + Bump` and `Look-Ahead Bump`), Ghost `+1` visual column cues, automatic mastery-driven scaffolding fade into Raw Recall, and persisted `calx.v1.carryMastery` telemetry.
+**Goal:** Build the dedicated `Carry` Protocol (`#/carry`) with a 5-rung addition-carry ladder, interactive Split-Beat micro-step scaffolding (`Anchor + Bump` and `Look-Ahead Bump`), Ghost `+1` visual column cues, automatic mastery-driven scaffolding fade into Raw Recall, and persisted `arithma.v1.carryMastery` telemetry.
 
-**Architecture:** All carry generation, column-carry detection, place-value beat decomposition, and stage-capped mastery math live as pure, deterministic TypeScript in `src/engine/carry/` (zero React/DOM imports). `src/state/storage.ts`, `src/engine/export.ts`, and `src/state/store.tsx` persist `calx.v1.carryMastery` and `lastCarrySetup` backward-compatibly. `src/screens/CarryScreen.tsx` renders the Protocol setup, multi-beat/ghost/raw active cockpit (paired with `NumericKeypad` on mobile), and mastery delta summary.
+**Architecture:** All carry generation, column-carry detection, place-value beat decomposition, and stage-capped mastery math live as pure, deterministic TypeScript in `src/engine/carry/` (zero React/DOM imports). `src/state/storage.ts`, `src/engine/export.ts`, and `src/state/store.tsx` persist `arithma.v1.carryMastery` and `lastCarrySetup` backward-compatibly. `src/screens/CarryScreen.tsx` renders the Protocol setup, multi-beat/ghost/raw active cockpit (paired with `NumericKeypad` on mobile), and mastery delta summary.
 
 **Tech Stack:** React 19, TypeScript 5.8 (`strict` + `noUncheckedIndexedAccess`), Tailwind CSS v4, Vitest + Testing Library, Playwright + `@axe-core/playwright`.
 
@@ -17,7 +17,7 @@
 - Anti-goal invariant: never ask for right-to-left reversed digit entry; every beat and final answer types naturally left-to-right and auto-submits on exact match with no `Enter` key.
 - Auto-fade thresholds: `Auto` scaffolding selects `split` at `0–34%` rung mastery, `ghost` at `35–69%`, and `raw` at `70–100%`.
 - Stage quality caps: `split` caps attempt quality `q <= 0.42` (graduates across `35%` into `ghost`), `ghost` caps `q <= 0.76` (graduates across `70%` into `raw`), and `raw` allows `q <= 1.0` so `80%+` mastery requires unassisted `raw` solves.
-- Preserve all existing CALX features, tests, storage keys (`calx.v1.*`), WCAG 2.1 AA compliance across light/dark themes, and `375×667` zero-overflow mobile layout.
+- Preserve all existing Arithma features, tests, storage keys (`arithma.v1.*`), WCAG 2.1 AA compliance across light/dark themes, and `375×667` zero-overflow mobile layout.
 
 ## Review Focus
 
@@ -280,11 +280,11 @@ Expected: PASS (3 tests passing, 0 lint errors)
 **Interfaces:**
 - Consumes: `CarryRungId`, `CarrySetup`, `TopicMasteryRecord` from `src/engine/types.ts`; `createInitialCarryMasteryMap`, `DEFAULT_CARRY_SETUP`, `isCarryDurationSeconds`, `isCarryRungId` from `src/engine/carry`.
 - Produces:
-  - `STORAGE_KEYS.carryMastery = 'calx.v1.carryMastery'`
+  - `STORAGE_KEYS.carryMastery = 'arithma.v1.carryMastery'`
   - `PersistedState.carryMastery: Record<CarryRungId, TopicMasteryRecord<CarryRungId>>`
   - `UserPrefs.lastCarrySetup: CarrySetup` (optional in legacy stored JSON & `ExportablePrefs`, hydrated with `DEFAULT_CARRY_SETUP`)
   - `isValidCarrySetup(value: unknown): value is CarrySetup` in `src/engine/export.ts`
-  - `useCalxStore().updateCarryMastery(rungId: CarryRungId, nextRecord: TopicMasteryRecord<CarryRungId>): void`
+  - `useArithmaStore().updateCarryMastery(rungId: CarryRungId, nextRecord: TopicMasteryRecord<CarryRungId>): void`
 
 - [ ] **Step 1: Add failing persistence and legacy-backup tests in `src/state/storage.test.ts` and `src/engine/export.test.ts`**
 
@@ -313,7 +313,7 @@ Expected: PASS
 - Test: `src/screens/CarryScreen.test.tsx`
 
 **Interfaces:**
-- Consumes: `useCalxStore()`, `NumericKeypad`, `useKeypadVisible`, `evaluateAnswerBuffer`, and `src/engine/carry` exports.
+- Consumes: `useArithmaStore()`, `NumericKeypad`, `useKeypadVisible`, `evaluateAnswerBuffer`, and `src/engine/carry` exports.
 - Produces: `export function CarryScreen(props: { zen: boolean; onExitZen: () => void; onRunActiveChange: (active: boolean) => void }): JSX.Element`
 
 - [ ] **Step 1: Write component tests in `src/screens/CarryScreen.test.tsx`**
@@ -355,7 +355,7 @@ Expected: PASS
 - Modify: `src/components/FooterBar.tsx`
 - Modify: `src/screens/HomeScreen.tsx`
 - Modify: `src/screens/StatsScreen.tsx`
-- Modify: `e2e/calx.spec.ts`
+- Modify: `e2e/arithma.spec.ts`
 
 **Interfaces:**
 - Extends `ScreenId` with `'carry'` (`#/carry`).
@@ -366,7 +366,7 @@ Expected: PASS
 
 Ensure TopBar tabs use compact padding so all 7 tabs fit cleanly on desktop and scroll smoothly on mobile without WCAG 2.5.3 `aria-label` mismatches.
 
-- [ ] **Step 2: Extend `e2e/calx.spec.ts` with Carry E2E, Axe WCAG AA audit (`/#/carry`), and `375×667` mobile touch zero-scroll test**
+- [ ] **Step 2: Extend `e2e/arithma.spec.ts` with Carry E2E, Axe WCAG AA audit (`/#/carry`), and `375×667` mobile touch zero-scroll test**
 
 Add `/#/carry` to the light/dark Axe WCAG AA route list, add an E2E test solving a `Split-Beat` Carry problem beat-by-beat without `Enter` and finishing to `Carry Summary`, and verify `375×667` mobile viewport zero-overflow on `/#/carry`.
 

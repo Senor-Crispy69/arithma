@@ -52,7 +52,7 @@ export interface ExportablePrefs {
   lastCarrySetup?: CarrySetup;
 }
 
-export interface CalxBackupState {
+export interface ArithmaBackupState {
   meta: { schemaVersion: 1; createdAt: string };
   prefs: ExportablePrefs;
   runs: SessionRecord[];
@@ -65,7 +65,7 @@ export interface CalxBackupState {
   activity: DailyActivityMap;
 }
 
-export interface CalxBackupPayload extends CalxBackupState {
+export interface ArithmaBackupPayload extends ArithmaBackupState {
   schemaVersion: 1;
   exportedAt: string;
   factoringMastery: Record<FactoringTopicId, TopicMasteryRecord<FactoringTopicId>>;
@@ -80,7 +80,7 @@ export interface BackupImportSummary {
 }
 
 export type BackupParseResult =
-  | { ok: true; payload: CalxBackupPayload; summary: BackupImportSummary }
+  | { ok: true; payload: ArithmaBackupPayload; summary: BackupImportSummary }
   | { ok: false; error: string };
 
 const THEME_IDS = new Set([
@@ -123,9 +123,9 @@ export function serializeRunsCsv(runs: readonly SessionRecord[]): string {
 }
 
 export function createBackupPayload(
-  state: CalxBackupState,
+  state: ArithmaBackupState,
   exportedAt = new Date().toISOString(),
-): CalxBackupPayload {
+): ArithmaBackupPayload {
   return {
     schemaVersion: 1,
     exportedAt,
@@ -152,7 +152,7 @@ export function createBackupPayload(
 }
 
 export function serializeBackupJson(
-  state: CalxBackupState,
+  state: ArithmaBackupState,
   exportedAt?: string,
 ): string {
   return JSON.stringify(createBackupPayload(state, exportedAt), null, 2);
@@ -523,7 +523,7 @@ export function parseAndValidateBackupJson(
     lastCarrySetup: parsed.prefs.lastCarrySetup ?? DEFAULT_CARRY_SETUP,
   };
 
-  const payload: CalxBackupPayload = {
+  const payload: ArithmaBackupPayload = {
     schemaVersion: 1,
     exportedAt:
       typeof parsed.exportedAt === 'string' ? parsed.exportedAt : new Date().toISOString(),

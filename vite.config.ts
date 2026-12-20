@@ -16,8 +16,8 @@ export default defineConfig({
         'pwa-512x512.png',
       ],
       manifest: {
-        name: 'CALX — Tactile Mental-Math Studio',
-        short_name: 'CALX',
+        name: 'Arithma — Tactile Mental-Math Studio',
+        short_name: 'Arithma',
         description: 'Precision arithmetic at keystroke speed.',
         theme_color: '#0d0f12',
         background_color: '#0d0f12',

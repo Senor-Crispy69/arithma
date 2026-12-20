@@ -34,7 +34,7 @@ function pngChunk(type, data) {
   return Buffer.concat([len, typeBuf, data, crcBuf]);
 }
 
-function renderCalxIconPng(size) {
+function renderArithmaIconPng(size) {
   const raw = Buffer.alloc((size * 4 + 1) * size);
   const bg = [13, 15, 18, 255];       // #0d0f12
   const surface = [24, 29, 36, 255];  // #181d24
@@ -132,9 +132,9 @@ function renderCalxIconPng(size) {
   ]);
 }
 
-writeFileSync(join(publicDir, 'pwa-192x192.png'), renderCalxIconPng(192));
-writeFileSync(join(publicDir, 'pwa-512x512.png'), renderCalxIconPng(512));
-writeFileSync(join(publicDir, 'apple-touch-icon.png'), renderCalxIconPng(180));
+writeFileSync(join(publicDir, 'pwa-192x192.png'), renderArithmaIconPng(192));
+writeFileSync(join(publicDir, 'pwa-512x512.png'), renderArithmaIconPng(512));
+writeFileSync(join(publicDir, 'apple-touch-icon.png'), renderArithmaIconPng(180));
 
 const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
   <rect width="64" height="64" rx="14" fill="#0d0f12"/>
@@ -146,4 +146,4 @@ const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="n
 </svg>
 `;
 writeFileSync(join(publicDir, 'favicon.svg'), svg);
-console.log('Generated CALX PWA icons and favicon.svg in public/');
+console.log('Generated Arithma PWA icons and favicon.svg in public/');
