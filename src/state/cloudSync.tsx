@@ -729,7 +729,6 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
   const userIdRef = useRef<string | null>(null);
   userIdRef.current = session?.user.id ?? null;
   const onlineRef = useRef(online);
-  onlineRef.current = online;
   const mountedRef = useRef(false);
   const isApplyingRemoteRef = useRef(false);
   const syncInFlightRef = useRef(false);
@@ -804,6 +803,10 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
       return;
     }
 
+    if (flushTimerRef.current !== null) {
+      window.clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = null;
+    }
     syncInFlightRef.current = true;
     setSyncStatus('syncing');
     setSyncError(null);
@@ -888,6 +891,10 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
       return;
     }
 
+    if (flushTimerRef.current !== null) {
+      window.clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = null;
+    }
     syncInFlightRef.current = true;
     setSyncStatus('syncing');
     setSyncError(null);
@@ -1132,8 +1139,8 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
       }
     }
     function handleOnline() {
-      setOnline(true);
       onlineRef.current = true;
+      setOnline(true);
       const uid = userIdRef.current;
       if (uid && supabase) {
         void (pulledUserIdRef.current !== uid ? pullAndMerge(uid) : flushQueue(uid));
@@ -1142,8 +1149,8 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
       }
     }
     function handleOffline() {
-      setOnline(false);
       onlineRef.current = false;
+      setOnline(false);
       const pending = readSyncQueue().runs.length;
       setQueuedCount(pending);
       setSyncStatus(pending > 0 ? 'offline-queued' : 'offline-local');
