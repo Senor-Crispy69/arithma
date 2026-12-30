@@ -340,6 +340,12 @@ export interface CarryProblem {
 export type SessionMode = 'sprint' | 'practice' | 'factoring' | 'amc' | 'carry';
 
 export interface SessionRecord {
+  replay?: import('./replay').ReplayEvent[];
+  metrics?: import('./telemetry').RunMetrics;
+  xp?: number;
+  drill?: boolean;
+  incomplete?: boolean;
+  replayTruncated?: boolean;
   id: string;
   mode: SessionMode;
   startedAt: string;

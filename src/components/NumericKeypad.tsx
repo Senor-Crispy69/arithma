@@ -1,3 +1,4 @@
+import { DigitGrid } from './DigitGrid';
 interface NumericKeypadProps {
   onDigit: (digit: string) => void;
   onBackspace: () => void;
@@ -8,8 +9,6 @@ interface NumericKeypadProps {
     hintsRemaining: number;
   };
 }
-
-const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const;
 
 export function NumericKeypad({
   onDigit,
@@ -42,40 +41,7 @@ export function NumericKeypad({
         </div>
       )}
 
-      <div className="grid grid-cols-3 gap-1.5">
-        {KEYS.map((digit) => (
-          <button
-            key={digit}
-            type="button"
-            onClick={() => onDigit(digit)}
-            className="h-11 rounded-md border border-border bg-surface-2 font-mono text-lg font-semibold text-text active:bg-accent active:text-accent-fg"
-          >
-            {digit}
-          </button>
-        ))}
-        <button
-          type="button"
-          onClick={onClear}
-          className="h-11 rounded-md border border-border bg-bg font-sans text-xs font-semibold uppercase tracking-wide text-muted active:bg-surface-2"
-        >
-          Clear
-        </button>
-        <button
-          type="button"
-          onClick={() => onDigit('0')}
-          className="h-11 rounded-md border border-border bg-surface-2 font-mono text-lg font-semibold text-text active:bg-accent active:text-accent-fg"
-        >
-          0
-        </button>
-        <button
-          type="button"
-          onClick={onBackspace}
-          aria-label="Backspace"
-          className="h-11 rounded-md border border-border bg-bg font-mono text-base font-semibold text-text active:bg-surface-2"
-        >
-          ⌫
-        </button>
-      </div>
+      <DigitGrid onDigit={onDigit} onClear={onClear} onBackspace={onBackspace} />
     </div>
   );
 }

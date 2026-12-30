@@ -1,1 +1,1 @@
-{"root":["./vite.config.ts","./playwright.config.ts","./e2e/arithma.spec.ts"],"version":"5.9.3"}
+{"root":["./vite.config.ts","./playwright.config.ts","./e2e/arithma.spec.ts","./e2e/progression.spec.ts","./e2e/studio.spec.ts"],"version":"5.9.3"}

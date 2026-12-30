@@ -1,6 +1,10 @@
+import { useCapture, useRunControls, type QuickLaunch } from '../hooks/useRunControls';
+import { AnswerSlot } from '../components/AnswerSlot';
+import { LiveMetrics, RunResults } from '../components/RunResults';
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -34,6 +38,7 @@ import type {
 import { useKeypadVisible } from '../hooks/useKeypadVisible';
 import { useArithmaStore } from '../state/store';
 import { readSeedFromUrl } from '../utils/seed';
+import { isKeyboardNavigating } from '../utils/inputModality';
 import { soundEngine } from '../utils/sound';
 
 type PracticePhase = 'setup' | 'running' | 'revealed' | 'summary';
@@ -88,6 +93,7 @@ function formatScopeBadge(scope: PracticeScope): string {
 }
 
 interface PracticeScreenProps {
+  launch?: QuickLaunch;
   zen: boolean;
   onExitZen: () => void;
   onRunActiveChange: (active: boolean) => void;
@@ -95,6 +101,7 @@ interface PracticeScreenProps {
 }
 
 export function PracticeScreen({
+  launch,
   zen,
   onExitZen,
   onRunActiveChange,
@@ -109,10 +116,11 @@ export function PracticeScreen({
     recordPracticeSession,
   } = useArithmaStore();
 
+  const capture = useCapture();
   const showKeypad = useKeypadVisible(state.prefs.keypad);
 
   const [setup, setSetup] = useState<PracticeSetup>(() =>
-    practiceLaunch ? practiceLaunch.setup : state.prefs.lastPracticeSetup,
+    launch?.target.mode === 'practice' ? launch.target.setup : practiceLaunch ? practiceLaunch.setup : state.prefs.lastPracticeSetup,
   );
   const [mulSwitcher, setMulSwitcher] = useState<boolean>(
     () => practiceLaunch?.showMulFamilySwitcher ?? false,
@@ -161,9 +169,11 @@ export function PracticeScreen({
     localMasteryRef.current = state.mastery;
   }, [state.mastery]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     onRunActiveChange(phase === 'running' || phase === 'revealed');
   }, [phase, onRunActiveChange]);
+
+  useEffect(() => () => onRunActiveChange(false), [onRunActiveChange]);
 
   const drawNextProblem = useCallback(
     (targetScope: PracticeScope, prevDisplay?: string | null): TrickProblem => {
@@ -185,7 +195,7 @@ export function PracticeScreen({
 
   const beginPractice = useCallback(
     (targetSetup: PracticeSetup, keepMulSwitcher: boolean) => {
-      updatePrefs({ lastPracticeSetup: targetSetup });
+      if (!launch?.drill) updatePrefs({ lastPracticeSetup: targetSetup });
       setSetup(targetSetup);
       setMulSwitcher(
         keepMulSwitcher ||
@@ -208,6 +218,7 @@ export function PracticeScreen({
 
       const first = drawNextProblem(targetSetup.scope, null);
       const now = performance.now();
+      capture.reset(now);
       runStartPerfRef.current = now;
       problemStartPerfRef.current = now;
       startedAtIsoRef.current = new Date().toISOString();
@@ -223,7 +234,7 @@ export function PracticeScreen({
       setElapsedSec(0);
       setPhase('running');
     },
-    [drawNextProblem, updatePrefs],
+    [capture, drawNextProblem, updatePrefs, launch],
   );
 
   // Consume external handoff (from Sprint Summary or Library)
@@ -239,7 +250,7 @@ export function PracticeScreen({
     finishingRef.current = true;
     const stats = sessionStatsRef.current;
 
-    if (stats.attempted === 0) {
+    if (stats.attempted === 0 && !capture.failure && !capture.keys) {
       setPhase('setup');
       setProblem(null);
       setBuffer('');
@@ -247,9 +258,8 @@ export function PracticeScreen({
     }
 
     const activeSetup = setupRef.current;
-    const durationMs = activeSetup.timed
-      ? activeSetup.durationSeconds * 1000
-      : Math.max(1000, Math.round(performance.now() - runStartPerfRef.current));
+    const elapsed = Math.max(1000, Math.round(capture.elapsed));
+    const durationMs = activeSetup.timed ? Math.min(elapsed, activeSetup.durationSeconds * 1000) : elapsed;
     const avgCleanMs = stats.clean > 0 ? Math.round(stats.cleanMsSum / stats.clean) : 0;
 
     const deltas: PracticeSessionDelta[] = [];
@@ -260,6 +270,7 @@ export function PracticeScreen({
     }
 
     const sessionRecord: SessionRecord = {
+      ...capture.snapshot(activeSetup.timed && durationMs < activeSetup.durationSeconds * 1000),
       id: `practice-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       mode: 'practice',
       startedAt: startedAtIsoRef.current,
@@ -288,7 +299,7 @@ export function PracticeScreen({
       deltas,
     });
     setPhase('summary');
-  }, [recordPracticeSession, state.prefs.sound]);
+  }, [capture, recordPracticeSession, state.prefs.sound]);
 
   // Focus input in running phase
   useEffect(() => {
@@ -322,6 +333,12 @@ export function PracticeScreen({
     return () => window.cancelAnimationFrame(rafId);
   }, [phase, finishSession]);
 
+  useRunControls(capture, {
+    prefs: state.prefs, launch, active: phase === 'running',
+    restart: () => beginPractice(setupRef.current, mulSwitcher), finish: finishSession,
+    deadline: setup.timed ? setup.durationSeconds * 1000 : undefined,
+  }, problem);
+
   const commitAttempt = useCallback(
     (
       targetProblem: TrickProblem,
@@ -329,6 +346,7 @@ export function PracticeScreen({
       revealed: boolean,
       elapsedMs: number,
     ) => {
+      capture.commit(revealed, elapsedMs);
       const prevRec = localMasteryRef.current[targetProblem.trickId];
       if (!initialPctByTrickRef.current.has(targetProblem.trickId)) {
         initialPctByTrickRef.current.set(
@@ -366,15 +384,16 @@ export function PracticeScreen({
 
       return computeMasteryPercent(nextRec);
     },
-    [updateTrickMastery],
+    [capture, updateTrickMastery],
   );
 
   const triggerHint = useCallback(() => {
     if (phase !== 'running' || !problem) return;
     if (hintsShown >= problem.hintSteps.length) return;
+    capture.hint();
     soundEngine.playHint(state.prefs.sound);
     setHintsShown((prev) => Math.min(problem.hintSteps.length, prev + 1));
-  }, [phase, problem, hintsShown, state.prefs.sound]);
+  }, [capture, phase, problem, hintsShown, state.prefs.sound]);
 
   const triggerReveal = useCallback(() => {
     if (phase !== 'running' || !problem) return;
@@ -397,14 +416,15 @@ export function PracticeScreen({
   }, [phase, revealRecord, drawNextProblem]);
 
   const applyBufferInput = useCallback(
-    (nextRaw: string) => {
+    (nextRaw: string, clear = false) => {
       if (phase !== 'running' || !problem || finishingRef.current) return;
       const { buffer: nextBuf, matched } = evaluateAnswerBuffer(nextRaw, problem.answer);
+      if (!capture.input(nextBuf, problem.answer, clear)) return;
       if (matched) {
         const now = performance.now();
         const elapsedMs = Math.max(1, now - problemStartPerfRef.current);
         const nextPct = commitAttempt(problem, hintsShown, false, elapsedMs);
-        soundEngine.playSolve(state.prefs.sound);
+        if (!state.prefs.studio.blind) soundEngine.playSolve(state.prefs.sound);
 
         const trickDef = TRICKS_BY_ID[problem.trickId];
         setFlashInfo({
@@ -441,6 +461,8 @@ export function PracticeScreen({
       problem,
       hintsShown,
       buffer.length,
+      capture,
+      state.prefs.studio.blind,
       commitAttempt,
       drawNextProblem,
       state.prefs.sound,
@@ -475,7 +497,8 @@ export function PracticeScreen({
   // Keyboard handling
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || document.querySelector('dialog[open], [role="dialog"]')) return;
+      if ((e.key === 'Enter' || e.key === ' ') && e.target instanceof HTMLElement && e.target.closest('button, a') && isKeyboardNavigating(e.target)) return;
       const target = e.target as HTMLElement | null;
       const isOtherInput =
         target !== null &&
@@ -528,7 +551,7 @@ export function PracticeScreen({
             if (!showKeypad) inputRef.current?.focus();
           } else if (e.key === 'Backspace') {
             e.preventDefault();
-            setBuffer((prev) => prev.slice(0, -1));
+            applyBufferInput(buffer.slice(0, -1));
             if (!showKeypad) inputRef.current?.focus();
           }
         }
@@ -600,19 +623,21 @@ export function PracticeScreen({
 
     return (
       <section
+        data-running=""
         aria-label="Active Practice"
         className={`flex flex-col overflow-hidden ${
           zen ? 'fixed inset-0 z-30 bg-bg' : 'min-h-0 w-full flex-1'
         }`}
       >
         {/* Hairline progress bar across the very top */}
-        <div className="h-[2px] w-full shrink-0 bg-surface-2">
+        <div data-hud-bar={setup.timed ? 'timed' : 'untimed'} className="h-[2px] w-full shrink-0 bg-surface-2">
           <div
-            className="h-full bg-accent transition-[width] duration-200 ease-linear"
-            style={{ width: `${progressPct}%` }}
+            className="h-full bg-accent"
+            style={{ transform: `scaleX(${progressPct / 100})` }}
           />
         </div>
 
+        <LiveMetrics zen={zen} capture={capture} />
         {zen && (
           <div className="flex justify-end px-4 pt-3">
             <button
@@ -625,83 +650,85 @@ export function PracticeScreen({
           </div>
         )}
 
+        {/* Full-width top HUD */}
+        {!zen && (
+          <div className="stage-px w-full shrink-0 space-y-2 pt-2 pb-1 sm:pt-5">
+            {mulSwitcher && (
+              <div
+                data-testid="mul-family-switcher"
+                className="flex flex-wrap items-center justify-center gap-1.5"
+              >
+                {MUL_FAMILIES.map((famId) => {
+                  const active =
+                    setup.scope.kind === 'family' && setup.scope.familyId === famId;
+                  return (
+                    <button
+                      key={famId}
+                      type="button"
+                      onClick={() => switchMulFamily(famId)}
+                      aria-pressed={active}
+                      className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
+                        active
+                          ? 'border-accent bg-accent text-accent-fg'
+                          : 'border-border bg-surface-2 text-muted hover:text-text'
+                      }`}
+                    >
+                      {TRICK_FAMILIES_BY_ID[famId].title}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <div data-hud="" className="flex items-end justify-between gap-3">
+              <div data-hud-time="">
+                <div className="text-xs font-medium uppercase tracking-wider text-muted">
+                  {setup.timed ? 'Time' : 'Elapsed'}
+                </div>
+                <div
+                  className={`mt-1 font-mono text-2xl font-semibold tabular-nums sm:text-3xl ${
+                    setup.timed && remainingSec <= 10 ? 'text-danger' : 'text-text'
+                  }`}
+                >
+                  {clock}
+                </div>
+              </div>
+
+              <div className="flex flex-col items-center gap-1.5">
+                <span
+                  data-testid="trick-hidden-badge"
+                  className="rounded-full border border-border bg-surface px-3 py-1 font-mono text-[11px] text-muted"
+                >
+                  {phase === 'revealed' && revealRecord
+                    ? TRICKS_BY_ID[revealRecord.problem.trickId].title
+                    : 'Trick hidden until solved'}
+                </span>
+                {showKeypad && (
+                  <button
+                    type="button"
+                    onClick={finishSession}
+                    className="rounded border border-border bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-muted hover:text-text"
+                  >
+                    End Session
+                  </button>
+                )}
+              </div>
+
+              <div data-hud-score="" className="text-right">
+                <div className="text-xs font-medium uppercase tracking-wider text-muted">
+                  Solved
+                </div>
+                <div className="mt-1 font-mono text-2xl font-semibold tabular-nums text-text sm:text-3xl">
+                  {solvedCount}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Centered run column */}
         <div className="flex min-h-0 flex-1 items-center justify-center px-4 sm:px-6">
           <div className="w-full max-w-[40rem]">
-            {!zen && (
-              <div className="space-y-2.5">
-                {mulSwitcher && (
-                  <div
-                    data-testid="mul-family-switcher"
-                    className="flex flex-wrap items-center justify-center gap-1.5"
-                  >
-                    {MUL_FAMILIES.map((famId) => {
-                      const active =
-                        setup.scope.kind === 'family' && setup.scope.familyId === famId;
-                      return (
-                        <button
-                          key={famId}
-                          type="button"
-                          onClick={() => switchMulFamily(famId)}
-                          aria-pressed={active}
-                          className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
-                            active
-                              ? 'border-accent bg-accent text-accent-fg'
-                              : 'border-border bg-surface-2 text-muted hover:text-text'
-                          }`}
-                        >
-                          {TRICK_FAMILIES_BY_ID[famId].title}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-
-                <div className="flex items-end justify-between gap-3">
-                  <div>
-                    <div className="text-xs font-medium uppercase tracking-wider text-muted">
-                      {setup.timed ? 'Time' : 'Elapsed'}
-                    </div>
-                    <div
-                      className={`mt-1 font-mono text-2xl font-semibold tabular-nums sm:text-3xl ${
-                        setup.timed && remainingSec <= 10 ? 'text-danger' : 'text-text'
-                      }`}
-                    >
-                      {clock}
-                    </div>
-                  </div>
-
-                  <div className="flex flex-col items-center gap-1.5">
-                    <span
-                      data-testid="trick-hidden-badge"
-                      className="rounded-full border border-border bg-surface px-3 py-1 font-mono text-[11px] text-muted"
-                    >
-                      {phase === 'revealed' && revealRecord
-                        ? TRICKS_BY_ID[revealRecord.problem.trickId].title
-                        : 'Trick hidden until solved'}
-                    </span>
-                    {showKeypad && (
-                      <button
-                        type="button"
-                        onClick={finishSession}
-                        className="rounded border border-border bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-muted hover:text-text"
-                      >
-                        End Session
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="text-right">
-                    <div className="text-xs font-medium uppercase tracking-wider text-muted">
-                      Solved
-                    </div>
-                    <div className="mt-1 font-mono text-2xl font-semibold tabular-nums text-text sm:text-3xl">
-                      {solvedCount}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
 
             {phase === 'revealed' && revealRecord ? (
               <div
@@ -782,20 +809,22 @@ export function PracticeScreen({
                   <label htmlFor="practice-answer-input" className="sr-only">
                     Answer
                   </label>
-                  <input
-                    ref={inputRef}
-                    id="practice-answer-input"
-                    data-testid="answer-input"
-                    type="text"
-                    inputMode={showKeypad ? 'none' : 'numeric'}
-                    readOnly={showKeypad}
-                    autoComplete="off"
-                    aria-label="Practice arithmetic answer"
-                    placeholder="?"
-                    value={buffer}
-                    onChange={(e) => applyBufferInput(e.target.value)}
-                    className="h-16 w-full border-0 border-b-2 border-border bg-transparent text-center font-mono text-4xl font-semibold tabular-nums text-text caret-accent placeholder:text-muted/40 focus:border-accent focus:outline-none sm:h-20 sm:text-5xl"
-                  />
+                  <AnswerSlot value={buffer}>
+                    <input
+                      ref={inputRef}
+                      id="practice-answer-input"
+                      data-testid="answer-input"
+                      type="text"
+                      inputMode={showKeypad ? 'none' : 'numeric'}
+                      readOnly={showKeypad}
+                      autoComplete="off"
+                      aria-label="Practice arithmetic answer"
+                      placeholder="?"
+                      value={buffer}
+                      onChange={(e) => applyBufferInput(e.target.value)}
+                      className="h-16 w-full border-0 border-b-2 border-border bg-transparent text-center font-mono text-4xl font-semibold tabular-nums text-text caret-accent placeholder:text-muted/40 focus:border-accent focus:outline-none sm:h-20 sm:text-5xl"
+                    />
+                  </AnswerSlot>
                 </div>
 
                 {hintsShown > 0 && (
@@ -815,14 +844,14 @@ export function PracticeScreen({
 
                 {!zen && !showKeypad && (
                   <div className="mt-10 flex flex-col items-center gap-4 text-sm text-muted">
-                    <div className="flex flex-wrap items-center justify-center gap-2">
+                    <div data-focus-help="" className="flex flex-wrap items-center justify-center gap-2">
                       <kbd className={kbd}>H</kbd>
                       <span>hint ({problem.hintSteps.length - hintsShown})</span>
                       <span className="px-1">·</span>
                       <kbd className={kbd}>R</kbd>
                       <span>reveal</span>
                       <span className="px-1">·</span>
-                      <kbd className={kbd}>Esc</kbd>
+                      <kbd className={kbd}>{state.prefs.studio.restartKey === 'escape' ? 'Tab + Enter' : 'Esc'}</kbd>
                       <span>end session</span>
                     </div>
                     <div className="flex items-center gap-6">
@@ -859,8 +888,8 @@ export function PracticeScreen({
         {showKeypad && phase === 'running' && (
           <NumericKeypad
             onDigit={(digit) => applyBufferInput(buffer + digit)}
-            onBackspace={() => setBuffer((prev) => prev.slice(0, -1))}
-            onClear={() => setBuffer('')}
+            onBackspace={() => applyBufferInput(buffer.slice(0, -1))}
+            onClear={() => applyBufferInput('', true)}
             practiceActions={{
               onHint: triggerHint,
               onReveal: triggerReveal,
@@ -885,6 +914,7 @@ export function PracticeScreen({
             </p>
             <h1 className="mt-1 text-2xl font-bold text-text">Practice Summary</h1>
           </div>
+          <RunResults reason={capture.failure} />
 
           <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
             <div className="rounded-lg border border-border bg-surface-2 p-3">
@@ -991,7 +1021,7 @@ export function PracticeScreen({
       aria-label="Practice Setup"
       className="flex w-full flex-1 flex-col overflow-x-clip"
     >
-      <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col px-4 py-6 sm:px-6">
+      <div className="stage-px flex w-full flex-1 flex-col py-6">
         {/* Compact Protocol Control Bar */}
         <div className="mb-4">
           <div className="mx-auto w-full max-w-2xl">
@@ -1141,7 +1171,7 @@ export function PracticeScreen({
                   <line x1="16" x2="16" y1="18" y2="22" />
                 </svg>
                 <span>Target</span>
-                <span className="max-w-[9rem] truncate rounded bg-accent/15 px-1.5 py-0.5 font-mono text-[10px] text-accent">
+                <span className="max-w-[9rem] truncate rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] text-accent">
                   {formatScopeBadge(setup.scope)}
                 </span>
               </button>
@@ -1296,7 +1326,7 @@ export function PracticeScreen({
         {/* Centered Practice Protocol Hero & Dual Marquee */}
         <div className="relative flex w-full flex-1 flex-col items-center justify-center">
           <div className="flex w-full flex-col items-center pb-10 pt-6">
-            <div className="w-full max-w-3xl">
+            <div className="w-full">
               <div className="flex items-center gap-3">
                 <span className="font-mono text-[11px] font-semibold text-accent">
                   00
@@ -1416,67 +1446,67 @@ export function PracticeScreen({
                 </div>
               </div>
             </div>
+          </div>
+        </div>
+      </div>
 
-            {/* Dual Counter-Scrolling Worked Equations & Cue/Formula Marquees */}
+      {/* Full-bleed Dual Counter-Scrolling Worked Equations & Cue/Formula Marquees */}
+      <div
+        aria-hidden="true"
+        data-testid="practice-protocol-marquee"
+        className="lp-marquee-wrap mt-auto w-full select-none pb-2"
+      >
+        <div className="border-y border-border bg-surface/40 py-4">
+          <div className="stats-marquee-mask overflow-hidden">
             <div
-              aria-hidden="true"
-              data-testid="practice-protocol-marquee"
-              className="lp-marquee-wrap relative left-1/2 mt-16 w-screen -translate-x-1/2 select-none"
+              className="lp-marquee"
+              data-reverse="false"
+              style={{ '--dur': '105s' } as CSSProperties}
             >
-              <div className="border-y border-border bg-surface/40 py-4">
-                <div className="stats-marquee-mask overflow-hidden">
-                  <div
-                    className="lp-marquee"
-                    data-reverse="false"
-                    style={{ '--dur': '105s' } as CSSProperties}
-                  >
-                    {[0, 1].map((copy) => (
-                      <div key={copy} className="flex shrink-0 items-center">
-                        {marqueeSource.map((trick, idx) => {
-                          const ex = trick.workedExamples[idx % 2] ?? trick.workedExamples[0];
-                          return (
-                            <span
-                              key={`${copy}-${trick.id}-${idx}`}
-                              className="flex shrink-0 items-center font-mono text-xl font-semibold tracking-tight sm:text-2xl"
-                            >
-                              <span className="whitespace-nowrap">
-                                <span className="text-text">{ex.display}</span>
-                                <span className="mx-3 text-muted">=</span>
-                                <span className="text-accent">{ex.answer}</span>
-                              </span>
-                              <span className="mx-6 text-muted">·</span>
-                            </span>
-                          );
-                        })}
-                      </div>
-                    ))}
-                  </div>
+              {[0, 1].map((copy) => (
+                <div key={copy} className="flex shrink-0 items-center">
+                  {marqueeSource.map((trick, idx) => {
+                    const ex = trick.workedExamples[idx % 2] ?? trick.workedExamples[0];
+                    return (
+                      <span
+                        key={`${copy}-${trick.id}-${idx}`}
+                        className="flex shrink-0 items-center font-mono text-xl font-semibold tracking-tight sm:text-2xl"
+                      >
+                        <span className="whitespace-nowrap">
+                          <span className="text-text">{ex.display}</span>
+                          <span className="mx-3 text-muted">=</span>
+                          <span className="text-accent">{ex.answer}</span>
+                        </span>
+                        <span className="mx-6 text-muted">·</span>
+                      </span>
+                    );
+                  })}
                 </div>
-              </div>
+              ))}
+            </div>
+          </div>
+        </div>
 
-              <div className="border-b border-border py-2.5">
-                <div className="stats-marquee-mask overflow-hidden">
-                  <div
-                    className="lp-marquee"
-                    data-reverse="true"
-                    style={{ '--dur': '135s' } as CSSProperties}
-                  >
-                    {[0, 1].map((copy) => (
-                      <div key={copy} className="flex shrink-0 items-center">
-                        {marqueeSource.map((trick, idx) => (
-                          <span
-                            key={`${copy}-${trick.id}-${idx}`}
-                            className="flex shrink-0 items-center font-mono text-[11px] uppercase tracking-[0.2em] text-muted"
-                          >
-                            <span className="whitespace-nowrap">{trick.title}</span>
-                            <span className="mx-6 text-muted">—</span>
-                          </span>
-                        ))}
-                      </div>
-                    ))}
-                  </div>
+        <div className="border-b border-border py-2.5">
+          <div className="stats-marquee-mask overflow-hidden">
+            <div
+              className="lp-marquee"
+              data-reverse="true"
+              style={{ '--dur': '135s' } as CSSProperties}
+            >
+              {[0, 1].map((copy) => (
+                <div key={copy} className="flex shrink-0 items-center">
+                  {marqueeSource.map((trick, idx) => (
+                    <span
+                      key={`${copy}-${trick.id}-${idx}`}
+                      className="flex shrink-0 items-center font-mono text-[11px] uppercase tracking-[0.2em] text-muted"
+                    >
+                      <span className="whitespace-nowrap">{trick.title}</span>
+                      <span className="mx-6 text-muted">—</span>
+                    </span>
+                  ))}
                 </div>
-              </div>
+              ))}
             </div>
           </div>
         </div>

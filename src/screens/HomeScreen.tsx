@@ -1,5 +1,16 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
+import { Icon } from '../components/Icon';
 import { createRng } from '../engine/rng';
+import { computeStreaks, toLocalDateKey } from '../engine/scoring';
+import { generateSprintProblem, SPRINT_PRESETS } from '../engine/sprint';
 import {
   ALL_TRICKS,
   TRICKS_BY_FAMILY,
@@ -7,16 +18,29 @@ import {
   TRICK_FAMILIES,
   TRICK_FAMILIES_BY_ID,
 } from '../engine/tricks';
-import type { TrickId, TrickProblem } from '../engine/types';
+import type { SessionMode, SprintConfig, TrickId } from '../engine/types';
+import type { DrillTarget } from '../engine/weakness';
+import { levelProgress, lifetimeXp } from '../engine/xp';
 import type { ScreenId } from '../hooks/useHashRoute';
+import { useArithmaStore } from '../state/store';
+import { isKeyboardNavigating } from '../utils/inputModality';
 
 interface HomeScreenProps {
   onNavigate: (screen: ScreenId) => void;
+  onStart: (target: DrillTarget) => void;
+  reduced: boolean;
 }
 
 type CssVars = CSSProperties & Record<`--${string}`, string | number>;
 
-/* ---------- Decorative floating glyphs (deterministic so layout is stable) ---------- */
+const PROTOCOLS: Record<SessionMode, string> = {
+  sprint: 'Sprint',
+  practice: 'Practice',
+  carry: 'Carry',
+  factoring: 'Factoring',
+  amc: 'AMC',
+};
+
 const GLYPHS = ['+', '−', '×', '÷', '=', '²', '7', '3', '9', '4', '%', '√', '1', '0', '5', '8'];
 const FLOATERS = (() => {
   const rng = createRng(1729);
@@ -24,17 +48,16 @@ const FLOATERS = (() => {
     glyph: GLYPHS[i % GLYPHS.length] ?? '+',
     left: rng() * 100,
     top: rng() * 100,
-    size: 1 + rng() * 3.2,
+    size: 1.05 + rng() * 3,
     dur: 9 + rng() * 12,
     delay: -rng() * 20,
     dx: (rng() - 0.5) * 90,
-    dy: (rng() - 0.5) * 120,
-    rot: (rng() - 0.5) * 60,
-    o: 0.08 + rng() * 0.14,
+    dy: (rng() - 0.5) * 110,
+    rot: (rng() - 0.5) * 56,
+    o: 0.08 + rng() * 0.13,
   }));
 })();
 
-/* ---------- Hooks ---------- */
 function useInView<T extends Element>(): [React.RefObject<T | null>, boolean] {
   const ref = useRef<T | null>(null);
   const [visible, setVisible] = useState(false);
@@ -52,7 +75,7 @@ function useInView<T extends Element>(): [React.RefObject<T | null>, boolean] {
           io.disconnect();
         }
       },
-      { threshold: 0.15 },
+      { threshold: 0.12 },
     );
     io.observe(node);
     return () => io.disconnect();
@@ -64,16 +87,18 @@ function Reveal({
   children,
   delay = 0,
   className = '',
+  reduced,
 }: {
   children: ReactNode;
   delay?: number;
   className?: string;
+  reduced: boolean;
 }) {
   const [ref, visible] = useInView<HTMLDivElement>();
   return (
     <div
       ref={ref}
-      className={`lp-reveal ${visible ? 'is-visible' : ''} ${className}`}
+      className={`lp-reveal ${visible || reduced ? 'is-visible' : ''} ${className}`}
       style={{ '--delay': `${delay}s` } as CssVars}
     >
       {children}
@@ -81,148 +106,221 @@ function Reveal({
   );
 }
 
-function CountUp({ to, suffix = '' }: { to: number; suffix?: string }) {
+function CountUp({
+  to,
+  suffix = '',
+  reduced,
+  onScroll = false,
+}: {
+  to: number;
+  suffix?: string;
+  reduced: boolean;
+  onScroll?: boolean;
+}) {
   const [ref, visible] = useInView<HTMLSpanElement>();
-  const [value, setValue] = useState(0);
+  const active = !onScroll || visible;
+  const [value, setValue] = useState(reduced ? to : 0);
   useEffect(() => {
-    if (!visible) return;
-    const reduced = document.documentElement.dataset.reducedMotion === 'true';
+    if (!active) return;
     if (reduced || to === 0) {
       setValue(to);
       return;
     }
     const start = performance.now();
-    const duration = 1400;
+    const duration = onScroll ? 1200 : 700;
     let frame = 0;
     const tick = (now: number) => {
       const t = Math.min(1, (now - start) / duration);
-      const eased = 1 - Math.pow(1 - t, 4);
-      setValue(Math.round(to * eased));
+      setValue(Math.round(to * (1 - Math.pow(1 - t, 4))));
       if (t < 1) frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [visible, to]);
+  }, [active, to, reduced, onScroll]);
   return (
-    <span ref={ref} className="tabular-nums">
-      {value}
+    <b ref={ref} className="tabular-nums">
+      {reduced || to === 0 ? to : value}
       {suffix}
-    </span>
+    </b>
   );
 }
 
-/* ---------- Hero live demo: auto-solves real generated trick problems ---------- */
-const KEYPAD = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '·', '0', '⌫'] as const;
+/* ---------- Hero LiveDemo: animated studio cockpit card ---------- */
+const DEMO_KEYPAD = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '·', '0', '⌫'] as const;
 
-function LiveDemo() {
-  const rngRef = useRef(createRng(20261217));
-  const nextProblem = (): TrickProblem => {
-    const rng = rngRef.current;
-    const trick = ALL_TRICKS[Math.floor(rng() * ALL_TRICKS.length)] ?? ALL_TRICKS[0]!;
-    return trick.generate(rng);
-  };
-  const [problem, setProblem] = useState<TrickProblem>(nextProblem);
-  const [typed, setTyped] = useState('');
-  const [solved, setSolved] = useState(false);
-  const [count, setCount] = useState(0);
-  const [lastKey, setLastKey] = useState<string | null>(null);
+interface DemoItem {
+  display: string;
+  answer: string;
+  badge: string;
+  label: string;
+  hint: string;
+}
+
+function LiveDemo({
+  config,
+  mode,
+  reduced,
+}: {
+  config: SprintConfig;
+  mode: SessionMode;
+  reduced: boolean;
+}) {
+  const items = useMemo<readonly DemoItem[]>(() => {
+    if (mode === 'sprint') {
+      const rng = createRng(929);
+      return Array.from({ length: 12 }, () => {
+        const p = generateSprintProblem(config, rng);
+        return {
+          display: p.display,
+          answer: String(p.answer),
+          badge: `Sprint · ${config.durationSeconds}s`,
+          label: 'Zero-Enter auto-submit',
+          hint: 'Solves the instant the final digit matches.',
+        };
+      });
+    }
+    if (mode === 'practice') {
+      const rng = createRng(20261217);
+      return Array.from({ length: 12 }, (_, i) => {
+        const trick = ALL_TRICKS[(i * 3) % ALL_TRICKS.length] ?? ALL_TRICKS[0]!;
+        const p = trick.generate(rng);
+        return {
+          display: p.display,
+          answer: String(p.answer),
+          badge: `${TRICK_FAMILIES_BY_ID[p.familyId].operationSymbol} ${TRICK_FAMILIES_BY_ID[p.familyId].title}`,
+          label: trick.title,
+          hint: p.hintSteps[0] ?? trick.cue,
+        };
+      });
+    }
+    if (mode === 'carry') {
+      return [
+        { display: '68 + 57', answer: '125', badge: 'Carry · Split-Beat', label: 'Anchor + Bump', hint: '68 + 50 = 118, then 118 + 7 = 125.' },
+        { display: '87 + 48', answer: '135', badge: 'Carry · Ghost +1', label: 'Double-digit carry', hint: '87 + 40 = 127, then 127 + 8 = 135.' },
+        { display: '296 + 47', answer: '343', badge: 'Carry · Ripple Nine', label: 'Carry chain', hint: '296 + 4 = 300, then + 43 = 343.' },
+      ];
+    }
+    if (mode === 'factoring') {
+      return [
+        { display: 'x² − 9', answer: '(x+3)(x-3)', badge: 'Factoring · Z[x,y]', label: 'Difference of squares', hint: 'Match a² − b² = (a + b)(a − b).' },
+        { display: 'x² + 5x + 6', answer: '(x+2)(x+3)', badge: 'Factoring · Early', label: 'Monic quadratic', hint: 'Find p, q with p·q = 6 and p + q = 5.' },
+        { display: 'x³ − 8', answer: '(x-2)(x^2+2x+4)', badge: 'Factoring · Mid', label: 'Difference of cubes', hint: 'Use a³ − b³ = (a − b)(a² + ab + b²).' },
+      ];
+    }
+    return [
+      { display: '20% of 85', answer: '17', badge: 'AMC · Q1–10', label: 'Mixtures & percents', hint: '10% is 8.5, so 20% is 17.' },
+      { display: '3² + 4²', answer: '25', badge: 'AMC · Q1–10', label: 'Geometry word sets', hint: 'Classic (3, 4, 5) Pythagorean triple.' },
+      { display: '1 + 2 + … + 12', answer: '78', badge: 'AMC · Q11–18', label: 'Sequences & series', hint: 'Gauss sum n(n+1)/2 = 12×13/2 = 78.' },
+    ];
+  }, [config, mode]);
+
+  const [step, setStep] = useState(0);
+  const [typed, setTyped] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const item = items[step % items.length]!;
+  const isComplete = reduced || typed >= item.answer.length;
+  const shown = isComplete ? item.answer : item.answer.slice(0, typed);
+  const lastKey = !isComplete && typed > 0 ? item.answer[typed - 1] ?? null : null;
 
   useEffect(() => {
-    const answer = String(problem.answer);
-    if (solved) {
-      const t = window.setTimeout(() => {
-        setProblem(nextProblem());
-        setTyped('');
-        setSolved(false);
-        setLastKey(null);
-      }, 1500);
-      return () => window.clearTimeout(t);
-    }
-    if (typed.length < answer.length) {
-      const delay = typed.length === 0 ? 1100 : 170 + Math.random() * 160;
-      const t = window.setTimeout(() => {
-        const digit = answer[typed.length] ?? '';
-        setTyped((prev) => prev + digit);
-        setLastKey(digit);
-      }, delay);
-      return () => window.clearTimeout(t);
-    }
-    setSolved(true);
-    setCount((c) => c + 1);
-    return undefined;
-  }, [typed, solved, problem]);
+    setStep(0);
+    setTyped(0);
+  }, [mode, config]);
 
-  const trick = TRICKS_BY_ID[problem.trickId];
-  const family = TRICK_FAMILIES_BY_ID[problem.familyId];
+  useEffect(() => {
+    if (reduced || paused) return;
+    const delay = isComplete ? 1800 : typed === 0 ? 1050 : 210;
+    const timer = window.setTimeout(() => {
+      if (isComplete) {
+        setTyped(0);
+        setStep((s) => s + 1);
+      } else {
+        setTyped((t) => t + 1);
+      }
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [reduced, paused, isComplete, typed]);
 
   return (
-    <div className="relative mx-auto w-full max-w-2xl" aria-hidden="true">
-      <div className="lp-glow absolute -inset-10 -z-10 rounded-full" />
+    <div className="relative mx-auto w-full max-w-2xl" data-testid="live-demo">
+      <div className="lp-glow pointer-events-none absolute -inset-8 -z-10 rounded-full" aria-hidden="true" />
       <div className="relative overflow-hidden rounded-2xl border border-border bg-surface shadow-2xl">
         {/* Window chrome */}
         <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
-          <div className="flex gap-1.5">
+          <div className="flex gap-1.5" aria-hidden="true">
             <span className="h-2.5 w-2.5 rounded-full bg-danger/70" />
             <span className="h-2.5 w-2.5 rounded-full bg-warn/70" />
             <span className="h-2.5 w-2.5 rounded-full bg-success/70" />
           </div>
           <span className="font-mono text-[11px] uppercase tracking-widest text-muted">
-            Practice • live
+            {PROTOCOLS[mode]} · live
           </span>
-          <span className="font-mono text-xs tabular-nums text-accent">{count} solved</span>
-        </div>
-        <div className="h-[3px] w-full bg-surface-2">
-          <div className="lp-timer h-full w-full bg-accent" />
+          <button
+            type="button"
+            aria-pressed={paused}
+            disabled={reduced}
+            onClick={() => setPaused((p) => !p)}
+            aria-label={reduced ? 'Example problem' : paused ? 'Resume live preview' : 'Pause live preview'}
+            className="inline-flex items-center gap-1.5 rounded-md border border-border bg-bg px-2 py-0.5 font-mono text-[11px] font-medium text-text hover:border-accent disabled:opacity-60"
+          >
+            <span className="equalizer" data-play={!(reduced || paused)} aria-hidden="true">
+              <i /><i /><i />
+            </span>
+            {reduced ? 'Preview' : paused ? 'Paused' : 'Pause'}
+          </button>
         </div>
 
-        <div className="grid gap-5 p-5 sm:p-7">
+        <div className="h-[3px] w-full bg-surface-2" aria-hidden="true">
+          <div
+            key={`${mode}-${step}-${paused}`}
+            className={reduced || paused ? 'h-full w-3/5 bg-accent' : 'lp-timer h-full w-full bg-accent'}
+          />
+        </div>
+
+        <div className="grid gap-4 p-5 sm:gap-5 sm:p-6">
           <div className="flex min-h-7 items-center justify-between gap-3">
             <span className="rounded-full border border-border bg-surface-2 px-2.5 py-0.5 font-mono text-[11px] text-muted">
-              {family.operationSymbol} {family.title}
+              {item.badge}
             </span>
-            {solved ? (
-              <span key={`t-${count}`} className="lp-pop truncate text-xs font-semibold text-success">
-                ✓ {trick.title}
+            {isComplete ? (
+              <span key={`ok-${mode}-${step}`} className="lp-pop truncate text-xs font-semibold text-success">
+                ✓ {item.label}
               </span>
             ) : (
-              <span className="text-xs italic text-muted">Trick hidden until solved</span>
+              <span className="text-xs italic text-muted">Auto-submits on match</span>
             )}
           </div>
 
           <div
-            key={problem.display}
-            className="lp-pop text-center font-mono text-[clamp(1.75rem,3.4vw,3.25rem)] font-bold tracking-tight tabular-nums text-text"
+            key={`eq-${mode}-${step}`}
+            aria-hidden="true"
+            className="lp-pop text-center font-mono text-[clamp(1.75rem,3.4vw,3.1rem)] font-bold tracking-tight tabular-nums text-text"
           >
-            {problem.display}
+            {item.display}
           </div>
 
           <div
-            key={`a-${count}-${solved}`}
-            className={`mx-auto flex h-16 w-full max-w-xs items-center justify-center rounded-xl border-2 bg-bg font-mono text-3xl font-bold tabular-nums ${
-              solved ? 'lp-solved border-success text-success' : 'border-accent text-text'
-            }`}
+            key={`ans-${mode}-${step}-${isComplete}`}
+            aria-hidden="true"
+            className={`mx-auto flex h-14 w-full max-w-sm items-center justify-center rounded-xl border-2 bg-bg px-3 font-mono font-bold tabular-nums ${
+              item.answer.length > 9 ? 'text-xl' : 'text-3xl'
+            } ${isComplete ? 'lp-solved border-success text-success' : 'border-accent text-text'}`}
           >
-            {typed}
-            {!solved && <span className="lp-caret ml-0.5 inline-block h-8 w-[3px] bg-accent" />}
+            <span>{shown}</span>
+            {!isComplete && <span className="lp-caret ml-0.5 inline-block h-7 w-[3px] bg-accent" />}
           </div>
 
-          <div className="min-h-10 text-center text-xs text-muted">
-            {solved ? (
-              <span key={`h-${count}`} className="lp-step inline-block">
-                {problem.hintSteps[0]}
-              </span>
-            ) : (
-              <span>Auto-submits the instant the digits match — no Enter.</span>
-            )}
-          </div>
+          <p className="min-h-8 text-center text-xs text-muted">
+            {isComplete ? item.hint : 'Type the answer — no Enter key needed.'}
+          </p>
 
-          <div className="mx-auto grid w-full max-w-xs grid-cols-3 gap-1.5">
-            {KEYPAD.map((k) => {
-              const active = !solved && lastKey === k && typed.length > 0;
+          <div className="mx-auto grid w-full max-w-xs grid-cols-3 gap-1.5" aria-hidden="true">
+            {DEMO_KEYPAD.map((k) => {
+              const active = !isComplete && lastKey === k;
               return (
                 <span
-                  key={`${k}-${active ? typed.length : 'idle'}`}
-                  className={`flex h-9 items-center justify-center rounded-md border font-mono text-sm transition-colors duration-150 ${
+                  key={`${k}-${active ? typed : 'idle'}`}
+                  className={`flex h-8 items-center justify-center rounded-md border font-mono text-sm ${
                     active
                       ? 'lp-pop border-accent bg-accent text-accent-fg'
                       : 'border-border bg-surface-2 text-muted'
@@ -233,6 +331,9 @@ function LiveDemo() {
               );
             })}
           </div>
+          <p className="sr-only">
+            Example problem. {item.display} equals {item.answer}.
+          </p>
         </div>
       </div>
     </div>
@@ -249,46 +350,58 @@ const SHOWCASE: readonly TrickId[] = [
   'div-by-25',
 ];
 
-function Walkthrough() {
+function Walkthrough({ reduced }: { reduced: boolean }) {
   const [index, setIndex] = useState(0);
   const [step, setStep] = useState(0);
   const trick = TRICKS_BY_ID[SHOWCASE[index % SHOWCASE.length] ?? 'mul-by-11'];
   const example = trick.workedExamples[0];
   const total = example.steps.length;
+  const shownSteps = reduced ? total : Math.min(step, total);
+  const showAnswer = reduced || step > total;
 
   useEffect(() => {
+    if (reduced) return;
     const t = window.setTimeout(
       () => {
         if (step < total + 1) {
           setStep((s) => s + 1);
         } else {
           setStep(0);
-          setIndex((i) => i + 1);
+          setIndex((i) => (i + 1) % SHOWCASE.length);
         }
       },
-      step === 0 ? 900 : step > total ? 2600 : 1500,
+      step === 0 ? 900 : step > total ? 2400 : 1400,
     );
     return () => window.clearTimeout(t);
-  }, [step, total]);
+  }, [step, total, reduced]);
 
   return (
     <div className="flex h-full flex-col rounded-2xl border border-border bg-surface p-6 sm:p-8">
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <span className="font-mono text-[11px] uppercase tracking-widest text-accent">
           {TRICK_FAMILIES_BY_ID[trick.familyId].title}
         </span>
-        <div className="flex gap-1">
-          {SHOWCASE.map((id, i) => (
-            <span
-              key={id}
-              className={`h-1.5 rounded-full transition-all duration-500 ${
-                i === index % SHOWCASE.length ? 'w-6 bg-accent' : 'w-1.5 bg-border'
-              }`}
-            />
-          ))}
+        <div className="flex gap-1.5" role="group" aria-label="Choose walkthrough trick">
+          {SHOWCASE.map((id, i) => {
+            const active = i === index % SHOWCASE.length;
+            return (
+              <button
+                key={id}
+                type="button"
+                aria-label={TRICKS_BY_ID[id].title}
+                aria-pressed={active}
+                onClick={() => {
+                  setIndex(i);
+                  setStep(reduced ? TRICKS_BY_ID[id].workedExamples[0].steps.length + 1 : 1);
+                }}
+                className={`h-2 rounded-full ${active ? 'w-7 bg-accent' : 'w-2 bg-border hover:bg-muted'}`}
+              />
+            );
+          })}
         </div>
       </div>
-      <h3 key={trick.id} className="lp-step mt-2 text-xl font-bold text-text sm:text-2xl">
+
+      <h3 key={trick.id} className="lp-step mt-3 text-xl font-bold text-text sm:text-2xl">
         {trick.title}
       </h3>
       <p className="mt-1 font-mono text-xs text-muted">{trick.shortFormula}</p>
@@ -296,8 +409,8 @@ function Walkthrough() {
       <div className="mt-6 font-mono text-3xl font-bold tabular-nums text-text sm:text-4xl">
         {example.display} ={' '}
         <span
-          className={`inline-block transition-all duration-500 ${
-            step > total ? 'text-accent opacity-100' : 'translate-y-2 opacity-0'
+          className={`inline-block transition-all duration-300 ${
+            showAnswer ? 'translate-y-0 text-accent opacity-100' : 'translate-y-2 opacity-0'
           }`}
         >
           {example.answer}
@@ -305,7 +418,7 @@ function Walkthrough() {
       </div>
 
       <ol className="mt-6 flex-1 space-y-3">
-        {example.steps.slice(0, Math.min(step, total)).map((s, i) => (
+        {example.steps.slice(0, shownSteps).map((s, i) => (
           <li key={`${trick.id}-${i}`} className="lp-step flex gap-3 text-sm text-text">
             <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent font-mono text-[11px] font-bold text-accent-fg">
               {i + 1}
@@ -354,7 +467,16 @@ function CardsArt() {
         <g
           key={i}
           className="lp-float"
-          style={{ '--dur': `${5 + i}s`, '--delay': `${-i}s`, '--dx': '0px', '--dy': `${-6 - i * 2}px`, '--rot': `${(i - 1) * 4}deg`, '--o': 1 } as CssVars}
+          style={
+            {
+              '--dur': `${5 + i}s`,
+              '--delay': `${-i}s`,
+              '--dx': '0px',
+              '--dy': `${-6 - i * 2}px`,
+              '--rot': `${(i - 1) * 4}deg`,
+              '--o': 1,
+            } as CssVars
+          }
         >
           <rect
             x={18 + i * 8}
@@ -375,7 +497,7 @@ function CardsArt() {
 }
 
 function MasteryArt() {
-  const len = 2 * Math.PI * 30;
+  const len = 2 * Math.PI * 20;
   return (
     <svg viewBox="0 0 100 100" className="h-full w-full" aria-hidden="true">
       {[0, 1, 2, 3, 4].map((i) => (
@@ -401,9 +523,9 @@ function MasteryArt() {
         stroke="var(--success)"
         strokeWidth="5"
         strokeLinecap="round"
-        strokeDasharray={len * (20 / 30)}
+        strokeDasharray={len}
         className="lp-ring"
-        style={{ '--len': len * (20 / 30), transform: 'rotate(-90deg)', transformOrigin: '50px 30px' } as CssVars}
+        style={{ '--len': len, transform: 'rotate(-90deg)', transformOrigin: '50px 30px' } as CssVars}
       />
     </svg>
   );
@@ -416,7 +538,7 @@ function HeatmapArt() {
       x: (i % 12) * 7.6 + 5,
       y: Math.floor(i / 12) * 12 + 10,
       o: 0.25 + rng() * 0.75,
-      d: ((i % 12) + Math.floor(i / 12)) * 0.12,
+      d: ((i % 12) + Math.floor(i / 12)) * 0.1,
     }));
   }, []);
   return (
@@ -449,113 +571,238 @@ const MODES: readonly {
     id: 'sprint',
     key: '1',
     title: 'Timed Sprints',
-    body: '30, 60 or 120 seconds of + − × ÷ with instant auto-submit, personal bests per config, and slowest-operation diagnostics.',
+    body: '30s to 300s of + − × ÷ with instant auto-submit, personal bests per config, and slowest-operation diagnostics.',
     art: () => <TimerArt />,
   },
   {
     id: 'library',
     key: '2',
     title: 'Trick Library',
-    body: '42 genuine shortcuts across 6 families — each with a recognition cue, formula, worked examples and fresh samples.',
+    body: '42 genuine shortcuts across 6 families — each with a recognition cue, formula, worked examples, and fresh samples.',
     art: () => <CardsArt />,
   },
   {
     id: 'practice',
     key: '3',
     title: 'Adaptive Practice',
-    body: 'The trick name stays hidden until you solve it. Progressive hints, reveal cards, and 0–100% mastery that adapts what comes next.',
+    body: 'The trick name stays hidden until solved. Progressive hints, reveal cards, and 0–100% mastery adapt what comes next.',
     art: () => <MasteryArt />,
   },
   {
     id: 'carry',
     key: '4',
     title: 'Carry Ladder',
-    body: '100% real carries across 5 rungs — split-beat micro-steps fade into a +1 ghost cue and then raw unassisted recall.',
+    body: '100% real carries across 5 rungs — split-beat micro-steps fade into a +1 ghost cue and then raw recall.',
     art: () => <MasteryArt />,
   },
   {
     id: 'factoring',
     key: '5',
     title: 'Symbolic Factoring',
-    body: 'Quadratics, cubes, SFFT, and Sophie Germain quartics — parsed in Z[x, y] on every keystroke with instant auto-submit.',
+    body: 'Quadratics, cubes, SFFT, and Sophie Germain quartics parsed in Z[x, y] on every keystroke with auto-submit.',
     art: () => <CardsArt />,
   },
   {
     id: 'amc',
     key: '6',
     title: 'AMC 10/12 Word Sets',
-    body: 'Parametric Q1–10, Q11–18, and Q19–25 contest word problems across 6 archetypes with strategy hints and integer auto-submit.',
+    body: 'Parametric Q1–10, Q11–18, and Q19–25 contest problems across 6 archetypes with strategy hints and integer auto-submit.',
     art: () => <TimerArt />,
   },
   {
     id: 'stats',
     key: '7',
-    title: 'Deep Telemetry',
-    body: 'Streaks, a 52-week heatmap, trend charts, per-trick mastery and CSV/JSON export — all stored locally, offline.',
+    title: 'Telemetry & Replay',
+    body: 'Multi-metric PPM/consistency graphs, Weakness Finder drills, 52-week heatmap, and keystroke-by-keystroke run replay.',
     art: () => <HeatmapArt />,
+  },
+  {
+    id: 'community',
+    key: '8',
+    title: 'Leaderboards & Friends',
+    body: 'Daily, weekly, and all-time standings, XP levels, and offline invite codes for head-to-head PB comparisons.',
+    art: () => <CardsArt />,
   },
 ];
 
-/* ---------- Ultrawide-only third hero column: floating telemetry cards ---------- */
-function HeroTelemetry() {
+/* ---------- Ultrawide-only third hero column ---------- */
+function HeroTelemetry({
+  bestLabel,
+  masteredCount,
+  streak,
+}: {
+  bestLabel: string | null;
+  masteredCount: number;
+  streak: number;
+}) {
+  const hasReal = bestLabel !== null || masteredCount > 0 || streak > 0;
   const cards: readonly { label: string; value: string; sub: string; art: ReactNode; dur: string; delay: string }[] = [
-    { label: 'Personal best • 120s', value: '87 solved', sub: '43.5 PPM • 1,379 ms avg', art: <TimerArt />, dur: '9s', delay: '0s' },
-    { label: 'Trick mastery', value: '73%', sub: 'Same Tens, Ones Sum to 10', art: <MasteryArt />, dur: '11s', delay: '-3s' },
-    { label: '52-week streak', value: '21 days', sub: '1,204 problems this year', art: <HeatmapArt />, dur: '10s', delay: '-6s' },
+    {
+      label: hasReal ? 'Personal best' : 'Personal best • 120s',
+      value: bestLabel ?? '87 solved',
+      sub: hasReal ? 'Across saved Sprint configs' : '43.5 PPM • 1,379 ms avg',
+      art: <TimerArt />,
+      dur: '9s',
+      delay: '0s',
+    },
+    {
+      label: 'Trick mastery',
+      value: hasReal ? `${Math.round((masteredCount / 42) * 100)}%` : '73%',
+      sub: hasReal ? `${masteredCount} of 42 mastered` : 'Same Tens, Ones Sum to 10',
+      art: <MasteryArt />,
+      dur: '11s',
+      delay: '-3s',
+    },
+    {
+      label: 'Daily streak',
+      value: hasReal ? `${streak} ${streak === 1 ? 'day' : 'days'}` : '21 days',
+      sub: hasReal ? 'Keep your local cadence going' : '1,204 problems this year',
+      art: <HeatmapArt />,
+      dur: '10s',
+      delay: '-6s',
+    },
   ];
   return (
-    <div className="mx-auto grid w-full max-w-md gap-5" aria-hidden="true">
+    <div className="mx-auto grid w-full max-w-md gap-4" aria-hidden="true">
       {cards.map((c, i) => (
         <div
           key={c.label}
-          className="lp-float flex items-center gap-5 rounded-2xl border border-border bg-surface/90 p-5 shadow-xl backdrop-blur"
-          style={{ '--dur': c.dur, '--delay': c.delay, '--dx': `${i % 2 ? -10 : 10}px`, '--dy': '-14px', '--rot': '0deg', '--o': 1, opacity: 1 } as CssVars}
+          className="lp-float flex items-center gap-4 rounded-2xl border border-border bg-surface/90 p-5 shadow-xl backdrop-blur"
+          style={
+            {
+              '--dur': c.dur,
+              '--delay': c.delay,
+              '--dx': `${i % 2 ? -10 : 10}px`,
+              '--dy': '-12px',
+              '--rot': '0deg',
+              '--o': 1,
+              opacity: 1,
+            } as CssVars
+          }
         >
-          <div className="h-20 w-20 shrink-0">{c.art}</div>
+          <div className="h-16 w-16 shrink-0">{c.art}</div>
           <div className="min-w-0">
             <div className="font-mono text-[11px] uppercase tracking-widest text-muted">{c.label}</div>
-            <div className="mt-1 font-mono text-3xl font-bold tabular-nums text-text">{c.value}</div>
+            <div className="mt-0.5 font-mono text-2xl font-bold tabular-nums text-text">{c.value}</div>
             <div className="mt-0.5 truncate text-xs text-muted">{c.sub}</div>
           </div>
         </div>
       ))}
-      <p className="text-center text-[11px] text-muted">Sample telemetry — yours builds as you play.</p>
+      <p className="text-center text-[11px] text-muted">
+        {hasReal ? 'Live telemetry from this browser.' : 'Sample telemetry — yours builds as you play.'}
+      </p>
     </div>
   );
 }
 
 /* ---------- Page ---------- */
-export function HomeScreen({ onNavigate }: HomeScreenProps) {
+export function HomeScreen({ onNavigate, onStart, reduced }: HomeScreenProps) {
+  const { state, updatePrefs } = useArithmaStore();
+  const { prefs } = state;
+  const [mode, setMode] = useState<SessionMode>('sprint');
+  const config = prefs.lastSprintConfig;
+
+  const target: DrillTarget = useMemo(() => {
+    if (mode === 'sprint') return { mode: 'sprint', config };
+    if (mode === 'practice') return { mode: 'practice', setup: prefs.lastPracticeSetup };
+    if (mode === 'factoring') return { mode: 'factoring', setup: prefs.lastFactoringSetup };
+    if (mode === 'carry') return { mode: 'carry', setup: prefs.lastCarrySetup };
+    return { mode: 'amc', setup: prefs.lastAmcSetup };
+  }, [mode, config, prefs.lastPracticeSetup, prefs.lastFactoringSetup, prefs.lastCarrySetup, prefs.lastAmcSetup]);
+
+  const start = useCallback(() => onStart(target), [onStart, target]);
+
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Enter' || e.metaKey || e.ctrlKey || e.altKey) return;
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'BUTTON' || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'A') return;
+    const key = (e: KeyboardEvent) => {
+      if (
+        e.defaultPrevented ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.altKey ||
+        e.key !== 'Enter' ||
+        document.querySelector('dialog[open], [role="dialog"]')
+      ) return;
+      if (
+        e.target instanceof HTMLElement &&
+        (e.target.closest('input, textarea, select') || (e.target.closest('a, button') && isKeyboardNavigating(e.target)))
+      ) return;
       e.preventDefault();
-      onNavigate('sprint');
+      start();
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onNavigate]);
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [start]);
+
+  const today = toLocalDateKey(new Date());
+  const streak = computeStreaks(state.activity, today).currentStreak;
+  const progress = levelProgress(state.meta.xp ?? lifetimeXp(state.runs));
+  const bestPb = Object.values(state.pbs).sort((a, b) => b.solvedCount - a.solvedCount)[0];
+  const masteredCount = Object.values(state.mastery).filter(
+    (m) => m.ewma !== null && Math.round(m.ewma * 100) >= 80,
+  ).length;
+
+  const setConfig = (patch: Partial<SprintConfig>) =>
+    updatePrefs({ lastSprintConfig: { ...config, ...patch } });
+
+  const chooseTime = (seconds: number) => {
+    const timing = { timed: seconds > 0 };
+    if (mode === 'sprint') {
+      setConfig({ durationSeconds: seconds as SprintConfig['durationSeconds'] });
+    } else if (mode === 'amc') {
+      updatePrefs({
+        lastAmcSetup: {
+          ...prefs.lastAmcSetup,
+          ...timing,
+          durationSeconds: (seconds || prefs.lastAmcSetup.durationSeconds) as 120 | 300 | 600,
+        },
+      });
+    } else if (mode === 'carry') {
+      updatePrefs({
+        lastCarrySetup: {
+          ...prefs.lastCarrySetup,
+          ...timing,
+          durationSeconds: (seconds || prefs.lastCarrySetup.durationSeconds) as 60 | 120 | 180 | 300,
+        },
+      });
+    } else if (mode === 'factoring') {
+      updatePrefs({
+        lastFactoringSetup: {
+          ...prefs.lastFactoringSetup,
+          ...timing,
+          durationSeconds: (seconds || prefs.lastFactoringSetup.durationSeconds) as 60 | 120 | 180 | 300,
+        },
+      });
+    } else {
+      updatePrefs({
+        lastPracticeSetup: {
+          ...prefs.lastPracticeSetup,
+          ...timing,
+          durationSeconds: (seconds || prefs.lastPracticeSetup.durationSeconds) as SprintConfig['durationSeconds'],
+        },
+      });
+    }
+  };
+
+  const seconds = target.mode === 'sprint' ? config.durationSeconds : target.setup.timed ? target.setup.durationSeconds : 0;
+  const times = mode === 'amc'
+    ? [0, 120, 300, 600]
+    : [0, 30, 60, 120, 180, 300].filter((n) => (n ? n !== 30 || mode === 'sprint' || mode === 'practice' : mode !== 'sprint'));
 
   const half = Math.ceil(ALL_TRICKS.length / 2);
   const rowA = ALL_TRICKS.slice(0, half);
   const rowB = ALL_TRICKS.slice(half);
 
   return (
-    <div className="relative w-full flex-1 overflow-x-hidden">
+    <div className="relative w-full flex-1 overflow-x-clip">
       {/* ================= HERO ================= */}
       <section
-        aria-label="Welcome"
-        className="relative isolate flex min-h-full items-center overflow-hidden"
+        aria-label="Mental math studio"
+        className="relative isolate flex min-h-[calc(100dvh-7rem)] items-center overflow-hidden"
       >
         <div className="pointer-events-none absolute inset-0 -z-10" aria-hidden="true">
           <div className="lp-grid-bg absolute inset-0" />
-          <div className="lp-glow absolute -left-[10%] -top-[20%] h-[70vh] w-[70vh] rounded-full" />
-          <div
-            className="lp-glow absolute -bottom-[25%] right-[-5%] h-[60vh] w-[60vh] rounded-full"
-            style={{ animationDelay: '-7s' }}
-          />
+          <div className="lp-glow absolute -left-[8%] -top-[18%] h-[68vh] w-[68vh] rounded-full" />
+          <div className="lp-glow-2 absolute -bottom-[24%] -right-[6%] h-[60vh] w-[60vh] rounded-full" />
           {FLOATERS.map((f, i) => (
             <span
               key={i}
@@ -580,13 +827,13 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
           ))}
         </div>
 
-        <div className="stage-px grid w-full items-center gap-12 py-12 lg:grid-cols-[1.15fr_1fr] lg:gap-16 xl:gap-24 lp-hero-grid">
-          <div>
+        <div className="stage-px lp-hero-grid grid w-full items-center gap-10 py-8 sm:py-12 lg:grid-cols-[1.15fr_1fr] lg:gap-14 xl:gap-20">
+          <div className="min-w-0">
             <p
-              className="lp-rise inline-flex items-center gap-2 rounded-full border border-border bg-surface/80 px-3 py-1 font-mono text-[11px] uppercase tracking-widest text-muted backdrop-blur"
+              className="lp-rise inline-flex items-center gap-2 rounded-full border border-border bg-surface/90 px-3 py-1 font-mono text-[11px] uppercase tracking-widest text-muted backdrop-blur"
               style={{ '--delay': '0s' } as CssVars}
             >
-              <span className="relative flex h-2 w-2">
+              <span className="relative flex h-2 w-2" aria-hidden="true">
                 <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-accent opacity-60" />
                 <span className="relative inline-flex h-2 w-2 rounded-full bg-accent" />
               </span>
@@ -594,8 +841,8 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
             </p>
 
             <h1
-              className="lp-rise mt-6 text-[clamp(2.4rem,5.2vw,5.5rem)] font-extrabold leading-[1.02] tracking-tight text-text"
-              style={{ '--delay': '0.12s' } as CssVars}
+              className="lp-rise mt-5 text-[clamp(2.35rem,4.9vw,5.15rem)] font-extrabold leading-[1.03] tracking-tight text-text"
+              style={{ '--delay': '0.05s' } as CssVars}
             >
               Think faster
               <br />
@@ -603,91 +850,146 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
             </h1>
 
             <p
-              className="lp-rise mt-6 max-w-[38rem] text-[clamp(1rem,1.25vw,1.25rem)] leading-relaxed text-muted"
-              style={{ '--delay': '0.24s' } as CssVars}
+              className="lp-rise mt-4 max-w-[38rem] text-[clamp(0.95rem,1.2vw,1.15rem)] leading-relaxed text-muted"
+              style={{ '--delay': '0.1s' } as CssVars}
             >
-              Arithma is a tactile mental-math studio. Race the clock on core arithmetic, then learn the
-              42 shortcuts that make hard problems feel obvious — with hints, mastery tracking and
-              zero distractions.
+              Tactile mental-math sprints, 42 shortcuts, symbolic factoring, and AMC word sets —
+              with instant auto-submit, keystroke replay, and 127 themes.
             </p>
 
+            {/* Inline Quick-Launch Dock */}
             <div
-              className="lp-rise mt-9 flex flex-wrap items-center gap-3"
-              style={{ '--delay': '0.36s' } as CssVars}
+              className="lp-rise mt-6 rounded-2xl border border-border bg-surface/90 p-3.5 shadow-sm backdrop-blur sm:p-4"
+              style={{ '--delay': '0.14s' } as CssVars}
             >
-              <button
-                type="button"
-                onClick={() => onNavigate('sprint')}
-                className="group relative inline-flex items-center gap-3 overflow-hidden rounded-xl bg-accent px-6 py-3.5 text-sm font-semibold text-accent-fg shadow-lg transition-transform duration-200 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98]"
-              >
-                Start a Sprint
-                <kbd className="rounded border border-accent-fg/30 bg-accent-fg/15 px-1.5 font-mono text-[11px]">
-                  Enter
-                </kbd>
-                <span className="transition-transform duration-200 group-hover:translate-x-1">→</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate('library')}
-                className="inline-flex items-center gap-2 rounded-xl border border-border bg-surface px-6 py-3.5 text-sm font-semibold text-text transition-all duration-200 hover:-translate-y-0.5 hover:border-accent"
-              >
-                Explore 42 tricks
-              </button>
-            </div>
+              <div className="protocols" role="group" aria-label="Quick protocol">
+                {(Object.keys(PROTOCOLS) as SessionMode[]).map((id) => (
+                  <button type="button" key={id} aria-pressed={id === mode} onClick={() => setMode(id)}>
+                    <Icon name={id} size={15} />
+                    {PROTOCOLS[id]}
+                  </button>
+                ))}
+              </div>
 
-            <div
-              className="lp-rise mt-10 flex flex-wrap items-center gap-x-6 gap-y-3 text-xs text-muted"
-              style={{ '--delay': '0.48s' } as CssVars}
-            >
-              {[
-                ['1–7', 'jump screens'],
-                ['Z', 'zen mode'],
-                ['H', 'hint'],
-                ['?', 'all shortcuts'],
-              ].map(([k, label]) => (
-                <span key={k} className="inline-flex items-center gap-1.5">
-                  <kbd className="rounded-md border border-b-2 border-border bg-surface px-1.5 py-0.5 font-mono text-[11px] text-text">
-                    {k}
+              <div className="quick-settings mt-3">
+                <div role="group" aria-label="Duration">
+                  {times.map((n) => (
+                    <button key={n} type="button" aria-pressed={n === seconds} onClick={() => chooseTime(n)}>
+                      {n ? `${n}s` : 'Free'}
+                    </button>
+                  ))}
+                </div>
+                {mode === 'sprint' && (
+                  <>
+                    <span className="quick-divider" aria-hidden="true" />
+                    <div role="group" aria-label="Preset">
+                      {(['gentle', 'standard', 'heavy'] as const).map((presetId) => (
+                        <button
+                          type="button"
+                          className="capitalize"
+                          key={presetId}
+                          aria-pressed={config.presetId === presetId}
+                          onClick={() => setConfig({ presetId, ...SPRINT_PRESETS[presetId] })}
+                        >
+                          {presetId}
+                        </button>
+                      ))}
+                      {config.presetId === 'custom' && (
+                        <button type="button" aria-pressed="true" onClick={() => onNavigate(mode)}>
+                          Custom
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
+                <button
+                  type="button"
+                  className="ml-auto"
+                  onClick={() => onNavigate(mode)}
+                  aria-label={'Configure ' + PROTOCOLS[mode]}
+                  title="Advanced setup"
+                >
+                  <Icon name="adjust" size={16} />
+                </button>
+              </div>
+
+              <div className="mt-4 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={start}
+                  className="group inline-flex min-h-11 items-center gap-2.5 rounded-xl bg-accent px-6 py-2.5 text-sm font-semibold text-accent-fg shadow-md transition-transform duration-200 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98]"
+                >
+                  <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
+                    <path d="M3 2.7a1 1 0 0 1 1.54-.84l9 5.3a1 1 0 0 1 0 1.68l-9 5.3A1 1 0 0 1 3 13.3z" />
+                  </svg>
+                  Start {PROTOCOLS[mode]}
+                  <kbd aria-hidden="true" className="hidden rounded border border-accent-fg/40 px-1.5 py-0.5 font-mono text-[11px] font-medium sm:inline">
+                    Enter ↵
                   </kbd>
-                  {label}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('library')}
+                  className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-border bg-bg px-5 py-2.5 text-sm font-semibold text-text hover:border-accent"
+                >
+                  Explore 42 tricks
+                </button>
+              </div>
+            </div>
+
+            <div className="lp-rise mt-4" style={{ '--delay': '0.18s' } as CssVars}>
+              <button
+                type="button"
+                onClick={() => onNavigate('stats')}
+                className="today-stats hover:bg-surface/70"
+                title="View progress in Stats"
+              >
+                <span>
+                  <Icon name="solved" size={16} />
+                  <CountUp to={state.activity[today]?.problems ?? 0} reduced={reduced} /> solved today
                 </span>
-              ))}
+                <span>
+                  <Icon name="streak" size={16} />
+                  <CountUp to={streak} reduced={reduced} /> day streak
+                </span>
+                <span>
+                  <Icon name="level" size={16} />
+                  Level <b>{progress.level}</b>
+                  <span className="level-meter" aria-hidden="true">
+                    <span style={{ transform: `scaleX(${progress.percent / 100})` }} />
+                  </span>
+                  {progress.earned} XP
+                </span>
+              </button>
             </div>
           </div>
 
-          <div className="lp-rise" style={{ '--delay': '0.3s' } as CssVars}>
-            <LiveDemo />
+          <div className="lp-rise min-w-0" style={{ '--delay': '0.12s' } as CssVars}>
+            <LiveDemo config={config} mode={mode} reduced={reduced} />
           </div>
 
-          <div
-            className="lp-rise hidden min-[1800px]:block"
-            style={{ '--delay': '0.45s' } as CssVars}
-          >
-            <HeroTelemetry />
+          <div className="lp-rise hidden min-[1800px]:block" style={{ '--delay': '0.18s' } as CssVars}>
+            <HeroTelemetry
+              bestLabel={bestPb ? `${bestPb.solvedCount} solved` : null}
+              masteredCount={masteredCount}
+              streak={streak}
+            />
           </div>
-        </div>
-
-        <div
-          className="pointer-events-none absolute bottom-4 left-1/2 hidden -translate-x-1/2 flex-col items-center gap-1 text-[10px] uppercase tracking-widest text-muted sm:flex"
-          aria-hidden="true"
-        >
-          <span>Scroll</span>
-          <span className="block h-8 w-px animate-pulse bg-border" />
         </div>
       </section>
 
       {/* ================= STATS BAND ================= */}
-      <section aria-label="At a glance" className="border-y border-border bg-surface">
-        <div className="stage-px grid grid-cols-2 divide-border py-10 sm:py-14 lg:grid-cols-4 lg:divide-x">
+      <section aria-label="At a glance" className="w-full border-y border-border bg-surface">
+        <div className="stage-px grid w-full grid-cols-2 divide-border py-10 sm:py-12 lg:grid-cols-4 lg:divide-x">
           {[
-            { n: 42, suffix: '', label: 'Mental-math tricks', sub: 'each with cue, formula & worked steps' },
-            { n: 6, suffix: '', label: 'Trick families', sub: 'addition through division' },
-            { n: 4, suffix: '', label: 'Operations drilled', sub: '+ − × ÷ with custom ranges' },
-            { n: 100, suffix: '%', label: 'Offline & local', sub: 'no accounts, no servers' },
+            { n: 42, suffix: '', label: 'Mental-math tricks', sub: 'cues, formulas & worked steps' },
+            { n: 127, suffix: '', label: 'WCAG-AA themes', sub: 'light, dark & custom editor' },
+            { n: 100, suffix: '+', label: 'Studio settings', sub: 'caret, audio, HUD & rules' },
+            { n: 100, suffix: '%', label: 'Offline & local', sub: 'zero accounts required' },
           ].map((s, i) => (
-            <Reveal key={s.label} delay={i * 0.08} className="px-2 py-4 text-center lg:px-6">
-              <div className="font-mono text-[clamp(2.5rem,4.5vw,4.5rem)] font-extrabold leading-none text-accent">
-                <CountUp to={s.n} suffix={s.suffix} />
+            <Reveal key={s.label} delay={i * 0.06} reduced={reduced} className="px-2 py-3 text-center lg:px-6">
+              <div className="font-mono text-[clamp(2.25rem,4vw,4rem)] font-extrabold leading-none text-accent">
+                <CountUp to={s.n} suffix={s.suffix} reduced={reduced} onScroll />
               </div>
               <div className="mt-2 text-sm font-semibold text-text">{s.label}</div>
               <div className="mt-0.5 text-xs text-muted">{s.sub}</div>
@@ -696,22 +998,26 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
         </div>
       </section>
 
-      {/* ================= FORMULA MARQUEE ================= */}
-      <section aria-label="Formula ticker" className="lp-marquee-wrap overflow-hidden py-8">
+      {/* ================= SEAMLESS FORMULA CAROUSEL ================= */}
+      <section aria-label="Formula ticker" data-testid="home-formula-carousel" className="lp-marquee-wrap w-full overflow-hidden border-b border-border bg-surface/40 py-6">
         {[rowA, rowB].map((row, r) => (
-          <div key={r} className={`flex ${r === 1 ? 'mt-3' : ''}`} aria-hidden="true">
-            <div className="lp-marquee gap-3" data-reverse={r === 1} style={{ '--dur': `${70 + r * 15}s` } as CssVars}>
-              {[...row, ...row].map((t, i) => (
-                <span
-                  key={`${t.id}-${i}`}
-                  className="inline-flex shrink-0 items-center gap-2 rounded-full border border-border bg-surface px-4 py-2 text-xs"
-                >
-                  <span className="font-mono font-bold text-accent">
-                    {TRICK_FAMILIES_BY_ID[t.familyId].operationSymbol}
-                  </span>
-                  <span className="font-medium text-text">{t.title}</span>
-                  <span className="font-mono text-muted">{t.shortFormula}</span>
-                </span>
+          <div key={r} className={`stats-marquee-mask w-full overflow-hidden ${r === 1 ? 'mt-3' : ''}`} aria-hidden="true">
+            <div className="lp-marquee" data-reverse={r === 1 ? 'true' : 'false'} style={{ '--dur': `${70 + r * 14}s` } as CssVars}>
+              {[0, 1].map((copy) => (
+                <div key={copy} className="flex shrink-0 items-center gap-3 pr-3">
+                  {row.map((t) => (
+                    <span
+                      key={`${copy}-${t.id}`}
+                      className="inline-flex shrink-0 items-center gap-2 rounded-full border border-border bg-surface px-4 py-2 text-xs"
+                    >
+                      <span className="font-mono font-bold text-accent">
+                        {TRICK_FAMILIES_BY_ID[t.familyId].operationSymbol}
+                      </span>
+                      <span className="whitespace-nowrap font-medium text-text">{t.title}</span>
+                      <span className="whitespace-nowrap font-mono text-muted">{t.shortFormula}</span>
+                    </span>
+                  ))}
+                </div>
               ))}
             </div>
           </div>
@@ -719,35 +1025,35 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
       </section>
 
       {/* ================= MODES ================= */}
-      <section aria-labelledby="modes-heading" className="stage-px pb-16 pt-8 sm:pb-24 sm:pt-12">
-        <Reveal className="flex flex-wrap items-end justify-between gap-4">
+      <section aria-labelledby="modes-heading" className="stage-px w-full pb-16 pt-12 sm:pb-20 sm:pt-16">
+        <Reveal reduced={reduced} className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <p className="font-mono text-[11px] uppercase tracking-widest text-accent">Seven protocols, one flow</p>
-            <h2 id="modes-heading" className="mt-2 text-[clamp(1.75rem,3vw,3rem)] font-bold tracking-tight text-text">
+            <p className="font-mono text-[11px] uppercase tracking-widest text-accent">Eight hubs, one studio</p>
+            <h2 id="modes-heading" className="mt-2 text-[clamp(1.75rem,3vw,2.75rem)] font-bold tracking-tight text-text">
               Everything you need to get faster.
             </h2>
           </div>
-          <p className="max-w-md text-sm text-muted">
-            Sprint to find your weakest operation, master 42 shortcuts, then level up into
-            symbolic factoring and AMC 10/12 contest word sets.
+          <p className="max-w-lg text-sm text-muted">
+            Sprint to surface your weakest operation, master 42 shortcuts, inspect every keystroke,
+            and compare personal bests offline with friends.
           </p>
         </Reveal>
 
-        <div className="mt-10 grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="mt-10 grid w-full gap-5 sm:grid-cols-2 lg:grid-cols-4">
           {MODES.map((m, i) => (
-            <Reveal key={m.id} delay={i * 0.1}>
+            <Reveal key={m.id} delay={(i % 4) * 0.06} reduced={reduced}>
               <button
                 type="button"
                 onClick={() => onNavigate(m.id)}
                 className="lp-card group flex h-full w-full flex-col rounded-2xl border border-border bg-surface p-6 text-left"
               >
                 <div className="flex items-start justify-between">
-                  <div className="h-24 w-24">{m.art()}</div>
+                  <div className="h-20 w-20">{m.art()}</div>
                   <kbd className="rounded-md border border-b-2 border-border bg-bg px-2 py-0.5 font-mono text-xs text-muted">
                     {m.key}
                   </kbd>
                 </div>
-                <h3 className="mt-6 text-lg font-bold text-text">{m.title}</h3>
+                <h3 className="mt-5 text-lg font-bold text-text">{m.title}</h3>
                 <p className="mt-2 flex-1 text-sm leading-relaxed text-muted">{m.body}</p>
                 <span className="mt-5 inline-flex items-center gap-1 text-sm font-semibold text-accent">
                   Open
@@ -760,11 +1066,11 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
       </section>
 
       {/* ================= WALKTHROUGH + FAMILIES ================= */}
-      <section aria-labelledby="learn-heading" className="border-t border-border bg-surface-2/40">
-        <div className="stage-px grid gap-10 py-16 sm:py-24 lg:grid-cols-[1fr_1.2fr] lg:gap-14">
-          <Reveal className="flex flex-col">
+      <section aria-labelledby="learn-heading" className="w-full border-t border-border bg-surface-2/40">
+        <div className="stage-px grid w-full gap-10 py-16 sm:py-20 lg:grid-cols-[1fr_1.35fr] lg:gap-12">
+          <Reveal reduced={reduced} className="flex flex-col">
             <p className="font-mono text-[11px] uppercase tracking-widest text-accent">See a trick unfold</p>
-            <h2 id="learn-heading" className="mt-2 text-[clamp(1.75rem,3vw,3rem)] font-bold tracking-tight text-text">
+            <h2 id="learn-heading" className="mt-2 text-[clamp(1.75rem,3vw,2.75rem)] font-bold tracking-tight text-text">
               Shortcuts, step by step.
             </h2>
             <p className="mt-3 max-w-lg text-sm text-muted">
@@ -773,30 +1079,30 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
               reveal one step at a time.
             </p>
             <div className="mt-8 flex-1">
-              <Walkthrough />
+              <Walkthrough reduced={reduced} />
             </div>
           </Reveal>
 
-          <div className="grid content-start gap-4 sm:grid-cols-2">
+          <div className="grid content-start gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {TRICK_FAMILIES.map((fam, i) => (
-              <Reveal key={fam.id} delay={i * 0.07}>
+              <Reveal key={fam.id} delay={(i % 3) * 0.06} reduced={reduced}>
                 <button
                   type="button"
                   onClick={() => onNavigate('library')}
                   className="lp-card group relative flex h-full w-full overflow-hidden rounded-2xl border border-border bg-surface p-6 text-left"
                 >
                   <span
-                    className="pointer-events-none absolute -right-3 -top-6 select-none font-mono text-[7rem] font-black leading-none text-accent opacity-[0.08] transition-transform duration-500 group-hover:-rotate-12 group-hover:scale-110"
+                    className="pointer-events-none absolute -right-3 -top-6 select-none font-mono text-[6.5rem] font-black leading-none text-accent opacity-[0.09] transition-transform duration-500 group-hover:-rotate-12 group-hover:scale-110"
                     aria-hidden="true"
                   >
                     {fam.operationSymbol}
                   </span>
-                  <div className="relative">
+                  <div className="relative flex flex-col">
                     <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-accent font-mono text-lg font-bold text-accent-fg">
                       {fam.operationSymbol}
                     </span>
                     <h3 className="mt-4 text-base font-bold text-text">{fam.title}</h3>
-                    <p className="mt-1 text-xs leading-relaxed text-muted">{fam.description}</p>
+                    <p className="mt-1 flex-1 text-xs leading-relaxed text-muted">{fam.description}</p>
                     <div className="mt-4 flex flex-wrap gap-1">
                       {TRICKS_BY_FAMILY[fam.id].slice(0, 3).map((t) => (
                         <span key={t.id} className="rounded-full border border-border px-2 py-0.5 text-[10px] text-muted">
@@ -816,13 +1122,13 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
       </section>
 
       {/* ================= FINAL CTA ================= */}
-      <section aria-label="Get started" className="relative isolate overflow-hidden border-t border-border">
+      <section aria-label="Get started" className="relative isolate w-full overflow-hidden border-t border-border">
         <div className="pointer-events-none absolute inset-0 -z-10" aria-hidden="true">
           <div className="lp-grid-bg absolute inset-0" />
-          <div className="lp-glow absolute left-1/2 top-1/2 h-[50vh] w-[80vw] -translate-x-1/2 -translate-y-1/2 rounded-full" />
+          <div className="lp-glow absolute left-1/2 top-1/2 h-[48vh] w-[72vw] -translate-x-1/2 -translate-y-1/2 rounded-full" />
         </div>
-        <Reveal className="stage-px flex flex-col items-center py-20 text-center sm:py-28">
-          <h2 className="text-[clamp(2rem,4vw,4rem)] font-extrabold tracking-tight text-text">
+        <Reveal reduced={reduced} className="stage-px flex w-full flex-col items-center py-20 text-center sm:py-24">
+          <h2 className="text-[clamp(2rem,4vw,3.75rem)] font-extrabold tracking-tight text-text">
             Two minutes. <span className="text-accent">Every day.</span>
           </h2>
           <p className="mt-4 max-w-xl text-sm text-muted sm:text-base">
@@ -839,11 +1145,17 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
             <button
               type="button"
               onClick={() => onNavigate('practice')}
-              className="rounded-xl border border-border bg-surface px-7 py-3.5 text-sm font-semibold text-text transition-all duration-200 hover:-translate-y-0.5 hover:border-accent"
+              className="rounded-xl border border-border bg-surface px-7 py-3.5 text-sm font-semibold text-text transition-transform duration-200 hover:-translate-y-0.5 hover:border-accent"
             >
               Practice tricks
             </button>
           </div>
+          <p className="mt-6 text-xs text-muted">
+            Offline-first · Keystrokes stay private ·{' '}
+            <a href="#/privacy" className="font-medium text-accent underline underline-offset-2">
+              Privacy policy
+            </a>
+          </p>
         </Reveal>
       </section>
     </div>

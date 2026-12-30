@@ -80,7 +80,7 @@ export function LibraryScreen({ onPracticeTrick }: LibraryScreenProps) {
   return (
     <section
       aria-label="Trick Library"
-      className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6"
+      className="stage-px w-full py-6"
     >
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-4">
         <div>
@@ -156,7 +156,7 @@ export function LibraryScreen({ onPracticeTrick }: LibraryScreenProps) {
                 <span className="text-xs text-muted">{fam.description}</span>
               </div>
 
-              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
                 {tricks.map((trick) => {
                   const rec = state.mastery[trick.id];
                   const pct = rec ? computeMasteryPercent(rec) : 0;

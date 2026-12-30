@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Privacy Policy — Arithma</title>
+    <style>
+      :root {
+        --bg: #f8f6f1;
+        --surface: #fffefa;
+        --text: #24211d;
+        --muted: #5a534a;
+        --border: #dfd8cc;
+        --accent: #ae3216;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0d0f12;
+          --surface: #151920;
+          --text: #f3f4f6;
+          --muted: #a6adb8;
+          --border: #2a313c;
+          --accent: #f59e0b;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        line-height: 1.65;
+      }
+      main {
+        max-width: 48rem;
+        margin: 0 auto;
+        padding: 2.5rem 1.25rem 4rem;
+      }
+      header {
+        border-bottom: 1px solid var(--border);
+        padding-bottom: 1.25rem;
+        margin-bottom: 2rem;
+      }
+      h1 {
+        margin: 0.5rem 0 0.25rem;
+        font-size: clamp(1.75rem, 4vw, 2.5rem);
+        letter-spacing: -0.03em;
+      }
+      h2 {
+        margin-top: 2rem;
+        font-size: 1.2rem;
+        letter-spacing: -0.015em;
+      }
+      p,
+      li {
+        color: var(--text);
+        font-size: 0.96rem;
+      }
+      .muted {
+        color: var(--muted);
+        font-size: 0.875rem;
+      }
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 0.75rem;
+        padding: 1.25rem 1.5rem;
+        margin-top: 1.5rem;
+      }
+      a {
+        color: var(--accent);
+        font-weight: 600;
+        text-decoration: underline;
+        text-underline-offset: 2px;
+      }
+      ul {
+        padding-left: 1.25rem;
+      }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.88em;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <p class="muted"><a href="https://arithma.officialdobo.xyz/">← Back to Arithma</a></p>
+        <h1>Privacy Policy</h1>
+        <p class="muted">Effective date: December 30, 2026 · Arithma — Tactile Mental-Math Studio</p>
+      </header>
+
+      <section>
+        <p>
+          Arithma is an offline-first mental-math training studio. You can use all core drills,
+          trick libraries, local statistics, and invite-code comparisons without creating an
+          account. Optional cloud sync and leaderboards are provided when you choose to sign in
+          with Google or GitHub.
+        </p>
+      </section>
+
+      <section class="card">
+        <h2>1. Offline-First Local Storage (Signed Out)</h2>
+        <p>
+          When you train without signing in, your runs, personal bests, mastery records, theme
+          preferences, settings, and local friend snapshots are stored exclusively in your browser’s
+          <code>localStorage</code>. None of this data is transmitted to Arithma servers while you
+          are signed out.
+        </p>
+      </section>
+
+      <section>
+        <h2>2. Data Stored When You Sign In</h2>
+        <p>
+          If you choose to sign in using Google or GitHub OAuth via Supabase Auth, Arithma processes
+          and stores:
+        </p>
+        <ul>
+          <li>
+            <strong>Authentication account:</strong> your unique user ID and email address provided
+            by Google or GitHub to authenticate your session.
+          </li>
+          <li>
+            <strong>Public leaderboard profile:</strong> the optional <code>@handle</code> you
+            choose and your total XP. Your email address is never shown on leaderboards.
+          </li>
+          <li>
+            <strong>Completed run summaries:</strong> protocol, duration, preset label, solved
+            count, average solve time, and timestamp. Completed scored runs appear on leaderboards
+            only if you have claimed a <code>@handle</code>.
+          </li>
+          <li>
+            <strong>Friendships:</strong> friend requests, accepted connections, and blocks
+            between players. Friendship rows are visible only to the two participants.
+          </li>
+          <li>
+            <strong>Private synced studio data:</strong> your preferences, mastery records,
+            personal bests, activity calendar, and optional keystroke replay recordings
+            (<code>run_replays</code>).
+          </li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>3. Strict Privacy for Keystrokes &amp; Personal Settings</h2>
+        <p>
+          Keystroke timing replays (<code>run_replays</code>) and studio state
+          (<code>user_sync_state</code>) are protected by PostgreSQL Row-Level Security (RLS) so
+          only your authenticated account can read or modify them. Signed-out visitors and other
+          players cannot read your keystrokes, preferences, or email address.
+        </p>
+      </section>
+
+      <section>
+        <h2>4. Processors, Tracking &amp; Data Sharing</h2>
+        <p>Arithma does not run third-party advertising trackers and does not sell user data.</p>
+        <ul>
+          <li><strong>Vercel:</strong> hosts and delivers the static web application.</li>
+          <li><strong>Supabase:</strong> provides authentication and PostgreSQL cloud storage.</li>
+          <li><strong>Google / GitHub OAuth:</strong> handles optional account sign-in when selected.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>5. Export, Reset &amp; Account Deletion</h2>
+        <ul>
+          <li>
+            <strong>Export:</strong> open <strong>Stats → Archive</strong> in Arithma to download
+            your history as JSON or CSV at any time.
+          </li>
+          <li>
+            <strong>Reset local data:</strong> open <strong>Settings → Data &amp; sync</strong> to
+            permanently clear runs, records, and settings stored on your device.
+          </li>
+          <li>
+            <strong>Sign out:</strong> open <strong>Settings → Data &amp; sync</strong> to end your
+            active session and clear the local offline sync queue.
+          </li>
+          <li>
+            <strong>Delete cloud account:</strong> remove your account and associated cloud records
+            (which cascade-delete across profiles, runs, replays, sync state, and friendships) by
+            opening a deletion request on the
+            <a href="https://github.com/Senor-Crispy69/arithma/issues">Arithma GitHub repository</a>
+            or contacting the site owner via the domain listed on
+            <a href="https://arithma.officialdobo.xyz/">arithma.officialdobo.xyz</a>.
+          </li>
+        </ul>
+      </section>
+    </main>
+  </body>
+</html>

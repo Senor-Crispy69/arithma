@@ -1,6 +1,10 @@
+import { useCapture, useRunControls, type QuickLaunch } from '../hooks/useRunControls';
+import { AnswerSlot } from '../components/AnswerSlot';
+import { LiveMetrics, RunResults } from '../components/RunResults';
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -31,6 +35,7 @@ import type {
 import { useKeypadVisible } from '../hooks/useKeypadVisible';
 import { useArithmaStore } from '../state/store';
 import { readSeedFromUrl } from '../utils/seed';
+import { isKeyboardNavigating } from '../utils/inputModality';
 import { soundEngine } from '../utils/sound';
 
 type AmcPhase = 'setup' | 'running' | 'revealed' | 'summary';
@@ -94,12 +99,14 @@ function formatScopeBadge(scope: AmcScope): string {
 }
 
 interface AmcScreenProps {
+  launch?: QuickLaunch;
   zen: boolean;
   onExitZen: () => void;
   onRunActiveChange: (active: boolean) => void;
 }
 
 export function AmcScreen({
+  launch,
   zen,
   onExitZen,
   onRunActiveChange,
@@ -111,9 +118,10 @@ export function AmcScreen({
     recordPracticeSession,
   } = useArithmaStore();
 
+  const capture = useCapture();
   const showKeypad = useKeypadVisible(state.prefs.keypad);
 
-  const [setup, setSetup] = useState<AmcSetup>(() => state.prefs.lastAmcSetup);
+  const [setup, setSetup] = useState<AmcSetup>(() => launch?.target.mode === 'amc' ? launch.target.setup : state.prefs.lastAmcSetup);
   const [showArchetypeDrawer, setShowArchetypeDrawer] = useState(false);
   const [phase, setPhase] = useState<AmcPhase>('setup');
 
@@ -159,9 +167,11 @@ export function AmcScreen({
     localMasteryRef.current = state.amcMastery;
   }, [state.amcMastery]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     onRunActiveChange(phase === 'running' || phase === 'revealed');
   }, [phase, onRunActiveChange]);
+
+  useEffect(() => () => onRunActiveChange(false), [onRunActiveChange]);
 
   const drawNextProblem = useCallback(
     (
@@ -186,7 +196,7 @@ export function AmcScreen({
 
   const beginAmcSet = useCallback(
     (targetSetup: AmcSetup) => {
-      updatePrefs({ lastAmcSetup: targetSetup });
+      if (!launch?.drill) updatePrefs({ lastAmcSetup: targetSetup });
       setSetup(targetSetup);
 
       rngRef.current = createRng(readSeedFromUrl());
@@ -204,6 +214,7 @@ export function AmcScreen({
 
       const first = drawNextProblem(targetSetup, null);
       const now = performance.now();
+      capture.reset(now);
       runStartPerfRef.current = now;
       problemStartPerfRef.current = now;
       startedAtIsoRef.current = new Date().toISOString();
@@ -219,7 +230,7 @@ export function AmcScreen({
       setElapsedSec(0);
       setPhase('running');
     },
-    [drawNextProblem, updatePrefs],
+    [capture, drawNextProblem, updatePrefs, launch],
   );
 
   const finishSession = useCallback(() => {
@@ -227,7 +238,7 @@ export function AmcScreen({
     finishingRef.current = true;
     const stats = sessionStatsRef.current;
 
-    if (stats.attempted === 0) {
+    if (stats.attempted === 0 && !capture.failure && !capture.keys) {
       setPhase('setup');
       setProblem(null);
       setBuffer('');
@@ -235,9 +246,8 @@ export function AmcScreen({
     }
 
     const activeSetup = setupRef.current;
-    const durationMs = activeSetup.timed
-      ? activeSetup.durationSeconds * 1000
-      : Math.max(1000, Math.round(performance.now() - runStartPerfRef.current));
+    const elapsed = Math.max(1000, Math.round(capture.elapsed));
+    const durationMs = activeSetup.timed ? Math.min(elapsed, activeSetup.durationSeconds * 1000) : elapsed;
     const avgCleanMs = stats.clean > 0 ? Math.round(stats.cleanMsSum / stats.clean) : 0;
 
     const deltas: AmcDelta[] = [];
@@ -248,6 +258,7 @@ export function AmcScreen({
     }
 
     const sessionRecord: SessionRecord = {
+      ...capture.snapshot(activeSetup.timed && durationMs < activeSetup.durationSeconds * 1000),
       id: `amc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       mode: 'amc',
       startedAt: startedAtIsoRef.current,
@@ -273,7 +284,7 @@ export function AmcScreen({
       deltas,
     });
     setPhase('summary');
-  }, [recordPracticeSession, state.prefs.sound]);
+  }, [capture, recordPracticeSession, state.prefs.sound]);
 
   useEffect(() => {
     if (phase === 'running' && !showKeypad) {
@@ -305,6 +316,12 @@ export function AmcScreen({
     return () => window.cancelAnimationFrame(rafId);
   }, [phase, finishSession]);
 
+  useRunControls(capture, {
+    prefs: state.prefs, launch, active: phase === 'running',
+    restart: () => beginAmcSet(setupRef.current), finish: finishSession,
+    deadline: setup.timed ? setup.durationSeconds * 1000 : undefined,
+  }, problem);
+
   const commitAttempt = useCallback(
     (
       targetProblem: AmcProblem,
@@ -312,6 +329,7 @@ export function AmcScreen({
       revealed: boolean,
       elapsedMs: number,
     ) => {
+      capture.commit(revealed, elapsedMs);
       const prevRec = localMasteryRef.current[targetProblem.topicId];
       if (!initialPctByTopicRef.current.has(targetProblem.topicId)) {
         initialPctByTopicRef.current.set(
@@ -349,15 +367,16 @@ export function AmcScreen({
 
       return computeMasteryPercent(nextRec);
     },
-    [updateAmcMastery],
+    [capture, updateAmcMastery],
   );
 
   const triggerHint = useCallback(() => {
     if (phase !== 'running' || !problem) return;
     if (hintsShown >= problem.hintSteps.length) return;
+    capture.hint();
     soundEngine.playHint(state.prefs.sound);
     setHintsShown((prev) => Math.min(problem.hintSteps.length, prev + 1));
-  }, [phase, problem, hintsShown, state.prefs.sound]);
+  }, [capture, phase, problem, hintsShown, state.prefs.sound]);
 
   const triggerReveal = useCallback(() => {
     if (phase !== 'running' || !problem) return;
@@ -380,14 +399,15 @@ export function AmcScreen({
   }, [phase, revealRecord, drawNextProblem]);
 
   const applyBufferInput = useCallback(
-    (nextRaw: string) => {
+    (nextRaw: string, clear = false) => {
       if (phase !== 'running' || !problem || finishingRef.current) return;
       const { buffer: nextBuf, matched } = evaluateAnswerBuffer(nextRaw, problem.answer);
+      if (!capture.input(nextBuf, problem.answer, clear)) return;
       if (matched) {
         const now = performance.now();
         const elapsedMs = Math.max(1, now - problemStartPerfRef.current);
         const nextPct = commitAttempt(problem, hintsShown, false, elapsedMs);
-        soundEngine.playSolve(state.prefs.sound);
+        if (!state.prefs.studio.blind) soundEngine.playSolve(state.prefs.sound);
 
         setFlashInfo({
           topicTitle: problem.topicTitle,
@@ -423,6 +443,8 @@ export function AmcScreen({
       problem,
       hintsShown,
       buffer.length,
+      capture,
+      state.prefs.studio.blind,
       commitAttempt,
       drawNextProblem,
       state.prefs.sound,
@@ -439,7 +461,8 @@ export function AmcScreen({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || document.querySelector('dialog[open], [role="dialog"]')) return;
+      if ((e.key === 'Enter' || e.key === ' ') && e.target instanceof HTMLElement && e.target.closest('button, a') && isKeyboardNavigating(e.target)) return;
       const target = e.target as HTMLElement | null;
       const isOtherInput =
         target !== null &&
@@ -492,7 +515,7 @@ export function AmcScreen({
             if (!showKeypad) inputRef.current?.focus();
           } else if (e.key === 'Backspace') {
             e.preventDefault();
-            setBuffer((prev) => prev.slice(0, -1));
+            applyBufferInput(buffer.slice(0, -1));
             if (!showKeypad) inputRef.current?.focus();
           }
         }
@@ -554,18 +577,20 @@ export function AmcScreen({
 
     return (
       <section
+        data-running=""
         aria-label="Active AMC Problem Set"
         className={`flex flex-col overflow-hidden ${
           zen ? 'fixed inset-0 z-30 bg-bg' : 'min-h-0 w-full flex-1'
         }`}
       >
-        <div className="h-[2px] w-full shrink-0 bg-surface-2">
+        <div data-hud-bar={setup.timed ? 'timed' : 'untimed'} className="h-[2px] w-full shrink-0 bg-surface-2">
           <div
-            className="h-full bg-accent transition-[width] duration-200 ease-linear"
-            style={{ width: `${progressPct}%` }}
+            className="h-full bg-accent"
+            style={{ transform: `scaleX(${progressPct / 100})` }}
           />
         </div>
 
+        <LiveMetrics zen={zen} capture={capture} />
         {zen && (
           <div className="flex justify-end px-4 pt-3">
             <button
@@ -578,61 +603,63 @@ export function AmcScreen({
           </div>
         )}
 
+        {/* Full-width top HUD */}
+        {!zen && (
+          <div data-hud="" className="stage-px flex w-full shrink-0 items-end justify-between gap-3 pt-2 pb-1 sm:pt-5">
+            <div data-hud-time="">
+              <div className="text-xs font-medium uppercase tracking-wider text-muted">
+                {setup.timed ? 'Time' : 'Elapsed'}
+              </div>
+              <div
+                className={`mt-0.5 font-mono text-2xl font-semibold tabular-nums sm:text-3xl ${
+                  setup.timed && remainingSec <= 15 ? 'text-danger' : 'text-text'
+                }`}
+              >
+                {clock}
+              </div>
+            </div>
+
+            <div className="flex flex-col items-center gap-1">
+              <div className="flex items-center gap-1.5">
+                <span className="rounded-full border border-accent/40 bg-surface-2 px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-accent">
+                  AMC · {problem.tierBadge}
+                </span>
+                <span
+                  data-testid="amc-hidden-badge"
+                  className="rounded-full border border-border bg-surface px-3 py-0.5 font-mono text-[11px] text-muted"
+                >
+                  {phase === 'revealed' && revealRecord
+                    ? revealRecord.problem.topicTitle
+                    : 'Archetype hidden until solved'}
+                </span>
+              </div>
+              {showKeypad && (
+                <button
+                  type="button"
+                  onClick={finishSession}
+                  className="rounded border border-border bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-muted hover:text-text"
+                >
+                  End Set
+                </button>
+              )}
+            </div>
+
+            <div data-hud-score="" className="text-right">
+              <div className="text-xs font-medium uppercase tracking-wider text-muted">
+                Solved
+              </div>
+              <div
+                data-testid="amc-solved-count"
+                className="mt-0.5 font-mono text-2xl font-semibold tabular-nums text-text sm:text-3xl"
+              >
+                {solvedCount}
+              </div>
+            </div>
+          </div>
+        )}
+
         <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-4 py-3 sm:px-6">
           <div className="w-full max-w-[44rem]">
-            {!zen && (
-              <div className="flex items-end justify-between gap-3">
-                <div>
-                  <div className="text-xs font-medium uppercase tracking-wider text-muted">
-                    {setup.timed ? 'Time' : 'Elapsed'}
-                  </div>
-                  <div
-                    className={`mt-0.5 font-mono text-2xl font-semibold tabular-nums sm:text-3xl ${
-                      setup.timed && remainingSec <= 15 ? 'text-danger' : 'text-text'
-                    }`}
-                  >
-                    {clock}
-                  </div>
-                </div>
-
-                <div className="flex flex-col items-center gap-1">
-                  <div className="flex items-center gap-1.5">
-                    <span className="rounded-full border border-accent/40 bg-accent/10 px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-accent">
-                      AMC · {problem.tierBadge}
-                    </span>
-                    <span
-                      data-testid="amc-hidden-badge"
-                      className="rounded-full border border-border bg-surface px-3 py-0.5 font-mono text-[11px] text-muted"
-                    >
-                      {phase === 'revealed' && revealRecord
-                        ? revealRecord.problem.topicTitle
-                        : 'Archetype hidden until solved'}
-                    </span>
-                  </div>
-                  {showKeypad && (
-                    <button
-                      type="button"
-                      onClick={finishSession}
-                      className="rounded border border-border bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-muted hover:text-text"
-                    >
-                      End Set
-                    </button>
-                  )}
-                </div>
-
-                <div className="text-right">
-                  <div className="text-xs font-medium uppercase tracking-wider text-muted">
-                    Solved
-                  </div>
-                  <div
-                    data-testid="amc-solved-count"
-                    className="mt-0.5 font-mono text-2xl font-semibold tabular-nums text-text sm:text-3xl"
-                  >
-                    {solvedCount}
-                  </div>
-                </div>
-              </div>
-            )}
 
             {phase === 'revealed' && revealRecord ? (
               <div
@@ -721,19 +748,21 @@ export function AmcScreen({
                   <label htmlFor="amc-answer-input" className="sr-only">
                     AMC integer answer
                   </label>
-                  <input
-                    ref={inputRef}
-                    id="amc-answer-input"
-                    data-testid="answer-input"
-                    type="text"
-                    inputMode={showKeypad ? 'none' : 'numeric'}
-                    readOnly={showKeypad}
-                    autoComplete="off"
-                    placeholder="?"
-                    value={buffer}
-                    onChange={(e) => applyBufferInput(e.target.value)}
-                    className="h-14 w-full border-0 border-b-2 border-border bg-transparent text-center font-mono text-3xl font-semibold tabular-nums text-text caret-accent placeholder:text-muted/40 focus:border-accent focus:outline-none sm:h-16 sm:text-4xl"
-                  />
+                  <AnswerSlot value={buffer}>
+                    <input
+                      ref={inputRef}
+                      id="amc-answer-input"
+                      data-testid="answer-input"
+                      type="text"
+                      inputMode={showKeypad ? 'none' : 'numeric'}
+                      readOnly={showKeypad}
+                      autoComplete="off"
+                      placeholder="?"
+                      value={buffer}
+                      onChange={(e) => applyBufferInput(e.target.value)}
+                      className="h-14 w-full border-0 border-b-2 border-border bg-transparent text-center font-mono text-3xl font-semibold tabular-nums text-text caret-accent placeholder:text-muted/40 focus:border-accent focus:outline-none sm:h-16 sm:text-4xl"
+                    />
+                  </AnswerSlot>
                 </div>
 
                 {hintsShown > 0 && (
@@ -753,14 +782,14 @@ export function AmcScreen({
 
                 {!zen && !showKeypad && (
                   <div className="mt-6 flex flex-col items-center gap-3 text-sm text-muted">
-                    <div className="flex flex-wrap items-center justify-center gap-2">
+                    <div data-focus-help="" className="flex flex-wrap items-center justify-center gap-2">
                       <kbd className={kbd}>H</kbd>
                       <span>strategy hint ({problem.hintSteps.length - hintsShown})</span>
                       <span className="px-1">·</span>
                       <kbd className={kbd}>R</kbd>
                       <span>solution</span>
                       <span className="px-1">·</span>
-                      <kbd className={kbd}>Esc</kbd>
+                      <kbd className={kbd}>{state.prefs.studio.restartKey === 'escape' ? 'Tab + Enter' : 'Esc'}</kbd>
                       <span>end set</span>
                     </div>
                     <div className="flex items-center gap-6">
@@ -797,8 +826,8 @@ export function AmcScreen({
         {showKeypad && phase === 'running' && (
           <NumericKeypad
             onDigit={(digit) => applyBufferInput(buffer + digit)}
-            onBackspace={() => setBuffer((prev) => prev.slice(0, -1))}
-            onClear={() => setBuffer('')}
+            onBackspace={() => applyBufferInput(buffer.slice(0, -1))}
+            onClear={() => applyBufferInput('', true)}
             practiceActions={{
               onHint: triggerHint,
               onReveal: triggerReveal,
@@ -823,6 +852,7 @@ export function AmcScreen({
             </p>
             <h1 className="mt-1 text-2xl font-bold text-text">AMC 10/12 Summary</h1>
           </div>
+          <RunResults reason={capture.failure} />
 
           <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
             <div className="rounded-lg border border-border bg-surface-2 p-3">
@@ -917,7 +947,7 @@ export function AmcScreen({
       aria-label="AMC 10/12 Setup"
       className="flex w-full flex-1 flex-col overflow-x-clip"
     >
-      <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col px-4 py-6 sm:px-6">
+      <div className="stage-px flex w-full flex-1 flex-col py-6">
         <div className="mb-4">
           <div className="mx-auto w-full max-w-3xl">
             <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-border bg-surface px-3 py-2">
@@ -1029,7 +1059,7 @@ export function AmcScreen({
                   <line x1="16" x2="16" y1="18" y2="22" />
                 </svg>
                 <span>Archetype</span>
-                <span className="max-w-[9rem] truncate rounded bg-accent/15 px-1.5 py-0.5 font-mono text-[10px] text-accent">
+                <span className="max-w-[9rem] truncate rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] text-accent">
                   {formatScopeBadge(setup.scope)}
                 </span>
               </button>
@@ -1099,7 +1129,7 @@ export function AmcScreen({
 
         <div className="relative flex w-full flex-1 flex-col items-center justify-center">
           <div className="flex w-full flex-col items-center pb-10 pt-6">
-            <div className="w-full max-w-3xl">
+            <div className="w-full">
               <div className="flex items-center gap-3">
                 <span className="font-mono text-[11px] font-semibold text-accent">
                   00
@@ -1219,63 +1249,63 @@ export function AmcScreen({
                 </div>
               </div>
             </div>
+          </div>
+        </div>
+      </div>
 
+      <div
+        aria-hidden="true"
+        data-testid="amc-protocol-marquee"
+        className="lp-marquee-wrap mt-auto w-full select-none pb-2"
+      >
+        <div className="border-y border-border bg-surface/40 py-4">
+          <div className="stats-marquee-mask overflow-hidden">
             <div
-              aria-hidden="true"
-              data-testid="amc-protocol-marquee"
-              className="lp-marquee-wrap relative left-1/2 mt-16 w-screen -translate-x-1/2 select-none"
+              className="lp-marquee"
+              data-reverse="false"
+              style={{ '--dur': '100s' } as CSSProperties}
             >
-              <div className="border-y border-border bg-surface/40 py-4">
-                <div className="stats-marquee-mask overflow-hidden">
-                  <div
-                    className="lp-marquee"
-                    data-reverse="false"
-                    style={{ '--dur': '100s' } as CSSProperties}
-                  >
-                    {[0, 1].map((copy) => (
-                      <div key={copy} className="flex shrink-0 items-center">
-                        {marqueeFormulas.map((item, idx) => (
-                          <span
-                            key={`${copy}-${item.topicId}-${idx}`}
-                            className="flex shrink-0 items-center font-mono text-lg font-semibold tracking-tight sm:text-xl"
-                          >
-                            <span className="whitespace-nowrap">
-                              <span className="text-text">{item.formula}</span>
-                              <span className="mx-3 text-muted">→</span>
-                              <span className="text-accent">{item.tag}</span>
-                            </span>
-                            <span className="mx-6 text-muted">·</span>
-                          </span>
-                        ))}
-                      </div>
-                    ))}
-                  </div>
+              {[0, 1].map((copy) => (
+                <div key={copy} className="flex shrink-0 items-center">
+                  {marqueeFormulas.map((item, idx) => (
+                    <span
+                      key={`${copy}-${item.topicId}-${idx}`}
+                      className="flex shrink-0 items-center font-mono text-lg font-semibold tracking-tight sm:text-xl"
+                    >
+                      <span className="whitespace-nowrap">
+                        <span className="text-text">{item.formula}</span>
+                        <span className="mx-3 text-muted">→</span>
+                        <span className="text-accent">{item.tag}</span>
+                      </span>
+                      <span className="mx-6 text-muted">·</span>
+                    </span>
+                  ))}
                 </div>
-              </div>
+              ))}
+            </div>
+          </div>
+        </div>
 
-              <div className="border-b border-border py-2.5">
-                <div className="stats-marquee-mask overflow-hidden">
-                  <div
-                    className="lp-marquee"
-                    data-reverse="true"
-                    style={{ '--dur': '130s' } as CSSProperties}
-                  >
-                    {[0, 1].map((copy) => (
-                      <div key={copy} className="flex shrink-0 items-center">
-                        {[...AMC_TOPICS, ...AMC_TOPICS].map((topic, idx) => (
-                          <span
-                            key={`${copy}-${topic.id}-${idx}`}
-                            className="flex shrink-0 items-center font-mono text-[11px] uppercase tracking-[0.2em] text-muted"
-                          >
-                            <span className="whitespace-nowrap">{topic.title}</span>
-                            <span className="mx-6 text-muted">—</span>
-                          </span>
-                        ))}
-                      </div>
-                    ))}
-                  </div>
+        <div className="border-b border-border py-2.5">
+          <div className="stats-marquee-mask overflow-hidden">
+            <div
+              className="lp-marquee"
+              data-reverse="true"
+              style={{ '--dur': '130s' } as CSSProperties}
+            >
+              {[0, 1].map((copy) => (
+                <div key={copy} className="flex shrink-0 items-center">
+                  {Array.from({ length: 4 }, () => AMC_TOPICS).flat().map((topic, idx) => (
+                    <span
+                      key={`${copy}-${topic.id}-${idx}`}
+                      className="flex shrink-0 items-center font-mono text-[11px] uppercase tracking-[0.2em] text-muted"
+                    >
+                      <span className="whitespace-nowrap">{topic.title}</span>
+                      <span className="mx-6 text-muted">—</span>
+                    </span>
+                  ))}
                 </div>
-              </div>
+              ))}
             </div>
           </div>
         </div>

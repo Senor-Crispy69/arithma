@@ -1,3 +1,6 @@
+import { THEME_IDS, isValidStudio, normalizeStudio, type StudioSettings } from './settings';
+import { isReplay, limitReplays } from './replay';
+import { isRunMetrics } from './telemetry';
 import {
   createInitialAmcMasteryMap,
   DEFAULT_AMC_SETUP,
@@ -42,6 +45,7 @@ export const MAX_BACKUP_BYTES = 2 * 1024 * 1024;
 
 export interface ExportablePrefs {
   themeId: string;
+  studio?: StudioSettings;
   sound: 'off' | 'subtle' | 'on';
   reducedMotion: 'auto' | 'on' | 'off';
   keypad: 'auto' | 'always' | 'never';
@@ -53,7 +57,7 @@ export interface ExportablePrefs {
 }
 
 export interface ArithmaBackupState {
-  meta: { schemaVersion: 1; createdAt: string };
+  meta: { schemaVersion: 1; createdAt: string; xp?: number };
   prefs: ExportablePrefs;
   runs: SessionRecord[];
   pbs: Record<string, PersonalBestRecord>;
@@ -83,14 +87,7 @@ export type BackupParseResult =
   | { ok: true; payload: ArithmaBackupPayload; summary: BackupImportSummary }
   | { ok: false; error: string };
 
-const THEME_IDS = new Set([
-  'paper-slate',
-  'architect-linen',
-  'polar-mint',
-  'obsidian-amber',
-  'midnight-cyan',
-  'graphite-lime',
-]);
+export { THEME_IDS };
 
 function escapeCsvCell(value: string | number | boolean | null | undefined): string {
   if (value === null || value === undefined) return '';
@@ -155,7 +152,9 @@ export function serializeBackupJson(
   state: ArithmaBackupState,
   exportedAt?: string,
 ): string {
-  return JSON.stringify(createBackupPayload(state, exportedAt), null, 2);
+  const payload = createBackupPayload(state, exportedAt);
+  payload.runs = limitReplays(payload.runs);
+  return JSON.stringify(payload);
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -238,6 +237,7 @@ export function isValidCarrySetup(value: unknown): value is CarrySetup {
 
 function isValidPrefs(value: unknown): value is ExportablePrefs {
   if (!isObject(value)) return false;
+  if (value.studio !== undefined && !isValidStudio(value.studio)) return false;
   if (typeof value.themeId !== 'string' || !THEME_IDS.has(value.themeId)) return false;
   if (value.sound !== 'off' && value.sound !== 'subtle' && value.sound !== 'on') return false;
   if (
@@ -258,6 +258,8 @@ function isValidPrefs(value: unknown): value is ExportablePrefs {
   ) {
     return false;
   }
+  if (!isObject(value.lastSprintConfig.addRange) || !isObject(value.lastSprintConfig.mulRange)) return false;
+  if (typeof value.lastSprintConfig.presetId !== 'string' || !['standard', 'gentle', 'heavy', 'custom'].includes(value.lastSprintConfig.presetId)) return false;
   if (!validateSprintConfig(value.lastSprintConfig as unknown as SprintConfig).valid) {
     return false;
   }
@@ -287,8 +289,13 @@ function isValidPrefs(value: unknown): value is ExportablePrefs {
   return true;
 }
 
-function isValidRun(value: unknown): value is SessionRecord {
+export function isValidRun(value: unknown): value is SessionRecord {
   if (!isObject(value)) return false;
+  if (value.xp !== undefined && (!isNonNegativeNumber(value.xp) || !Number.isSafeInteger(value.xp))) return false;
+  if (value.replay !== undefined && !isReplay(value.replay)) return false;
+  if (value.metrics !== undefined && !isRunMetrics(value.metrics)) return false;
+  if ([value.drill, value.incomplete, value.replayTruncated].some(v => v !== undefined && typeof v !== 'boolean')) return false;
+  if (value.fingerprint !== undefined && typeof value.fingerprint !== 'string') return false;
   if (typeof value.id !== 'string' || value.id.length === 0) return false;
   if (
     value.mode !== 'sprint' &&
@@ -432,7 +439,8 @@ export function parseAndValidateBackupJson(
   if (
     !isObject(parsed.meta) ||
     parsed.meta.schemaVersion !== 1 ||
-    typeof parsed.meta.createdAt !== 'string'
+    typeof parsed.meta.createdAt !== 'string' ||
+    (parsed.meta.xp !== undefined && (!isNonNegativeNumber(parsed.meta.xp) || !Number.isSafeInteger(parsed.meta.xp)))
   ) {
     return { ok: false, error: 'Invalid backup metadata.' };
   }
@@ -518,6 +526,7 @@ export function parseAndValidateBackupJson(
 
   const normalizedPrefs: ExportablePrefs = {
     ...parsed.prefs,
+    studio: normalizeStudio(parsed.prefs.studio),
     lastFactoringSetup: parsed.prefs.lastFactoringSetup ?? DEFAULT_FACTORING_SETUP,
     lastAmcSetup: parsed.prefs.lastAmcSetup ?? DEFAULT_AMC_SETUP,
     lastCarrySetup: parsed.prefs.lastCarrySetup ?? DEFAULT_CARRY_SETUP,
@@ -527,7 +536,7 @@ export function parseAndValidateBackupJson(
     schemaVersion: 1,
     exportedAt:
       typeof parsed.exportedAt === 'string' ? parsed.exportedAt : new Date().toISOString(),
-    meta: { schemaVersion: 1, createdAt: parsed.meta.createdAt },
+    meta: { schemaVersion: 1, createdAt: parsed.meta.createdAt, xp: parsed.meta.xp },
     prefs: normalizedPrefs,
     runs: parsed.runs,
     pbs: parsed.pbs as Record<string, PersonalBestRecord>,

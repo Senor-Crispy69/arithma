@@ -28,7 +28,7 @@ export function MotionModePill({
       onClick={onToggle}
       title={titleText}
       data-testid="motion-mode-pill"
-      className="group fixed bottom-3 right-3 z-40 flex items-center gap-2 rounded-full border border-border bg-surface px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-muted shadow-sm transition-colors duration-200 hover:border-accent hover:text-text focus-visible:outline-none"
+      className="group flex items-center gap-2 py-2 text-xs text-muted hover:text-text"
     >
       <span
         aria-hidden="true"
@@ -41,9 +41,7 @@ export function MotionModePill({
         />
       </span>
       <span className="sr-only">Motion mode: </span>
-      <span className="font-semibold text-text">{currentLabel}</span>
-      {isAuto && <span className="text-muted">auto</span>}
-      <span className="hidden text-muted group-hover:inline">→ {nextLabel}</span>
+      <span>{currentLabel} motion</span>
     </button>
   );
 }

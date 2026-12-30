@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCapture, useRunControls, type QuickLaunch } from '../hooks/useRunControls';
+import { AnswerSlot } from '../components/AnswerSlot';
+import { LiveMetrics, RunResults } from '../components/RunResults';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createRng, type Rng } from '../engine/rng';
 import {
   formatSprintConfigLabel,
@@ -27,6 +30,7 @@ import { NumericKeypad } from '../components/NumericKeypad';
 import { useKeypadVisible } from '../hooks/useKeypadVisible';
 import { useArithmaStore } from '../state/store';
 import { readSeedFromUrl } from '../utils/seed';
+import { isKeyboardNavigating } from '../utils/inputModality';
 import { soundEngine } from '../utils/sound';
 
 type SprintPhase = 'setup' | 'running' | 'summary';
@@ -46,6 +50,7 @@ const SLOWEST_TO_FAMILY: Record<Operation, { familyId: TrickFamilyId; mulSwitche
 };
 
 interface SprintScreenProps {
+  launch?: QuickLaunch;
   zen: boolean;
   onExitZen: () => void;
   onRunActiveChange: (active: boolean) => void;
@@ -53,15 +58,17 @@ interface SprintScreenProps {
 }
 
 export function SprintScreen({
+  launch,
   zen,
   onExitZen,
   onRunActiveChange,
   onNavigatePractice,
 }: SprintScreenProps) {
   const { state, updatePrefs, recordSprintRun } = useArithmaStore();
+  const capture = useCapture();
   const showKeypad = useKeypadVisible(state.prefs.keypad);
 
-  const [config, setConfig] = useState<SprintConfig>(() => state.prefs.lastSprintConfig);
+  const [config, setConfig] = useState<SprintConfig>(() => launch?.target.mode === 'sprint' ? launch.target.config : state.prefs.lastSprintConfig);
   const [showRanges, setShowRanges] = useState(false);
   const [phase, setPhase] = useState<SprintPhase>('setup');
 
@@ -79,7 +86,6 @@ export function SprintScreen({
   const runStartedAtIsoRef = useRef<string>('');
   const finishingRef = useRef<boolean>(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const tabArmedAtRef = useRef(0);
   const configRef = useRef<SprintConfig>(config);
   configRef.current = config;
 
@@ -87,9 +93,11 @@ export function SprintScreen({
   const fingerprint = useMemo(() => getConfigFingerprint(config), [config]);
   const currentPB = state.pbs[fingerprint] ?? null;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     onRunActiveChange(phase === 'running');
   }, [phase, onRunActiveChange]);
+
+  useEffect(() => () => onRunActiveChange(false), [onRunActiveChange]);
 
   const finishRun = useCallback(() => {
     if (finishingRef.current) return;
@@ -99,26 +107,28 @@ export function SprintScreen({
     const runSummary = summarizeSprintRun(
       activeConfig,
       attempts,
-      activeConfig.durationSeconds * 1000,
+      capture.failure ? Math.max(1, Math.round(capture.elapsed)) : activeConfig.durationSeconds * 1000,
     );
     const { isPB } = recordSprintRun(
       activeConfig,
       runSummary,
       runStartedAtIsoRef.current,
+      capture.snapshot(),
     );
     soundEngine.playFinish(state.prefs.sound, isPB);
     setSummary({ data: runSummary, isPB });
     setPhase('summary');
-  }, [recordSprintRun, state.prefs.sound]);
+  }, [capture, recordSprintRun, state.prefs.sound]);
 
   const startSprint = useCallback(() => {
     if (!validateSprintConfig(configRef.current).valid) return;
-    updatePrefs({ lastSprintConfig: configRef.current });
+    if (!launch?.drill) updatePrefs({ lastSprintConfig: configRef.current });
     rngRef.current = createRng(readSeedFromUrl());
     const first = generateSprintProblem(configRef.current, rngRef.current, null);
     const now = performance.now();
     finishingRef.current = false;
     attemptsRef.current = [];
+    capture.reset(now);
     runStartPerfRef.current = now;
     problemStartPerfRef.current = now;
     runStartedAtIsoRef.current = new Date().toISOString();
@@ -128,7 +138,7 @@ export function SprintScreen({
     setRemainingMs(configRef.current.durationSeconds * 1000);
     setSummary(null);
     setPhase('running');
-  }, [updatePrefs]);
+  }, [capture, updatePrefs, launch]);
 
   // Focus input immediately when entering running phase (desktop hardware keyboard)
   useEffect(() => {
@@ -171,14 +181,16 @@ export function SprintScreen({
   }, [phase, finishRun]);
 
   const applyBufferInput = useCallback(
-    (nextRaw: string) => {
+    (nextRaw: string, clear = false) => {
       if (phase !== 'running' || !problem || finishingRef.current) return;
       const { buffer: nextBuf, matched } = evaluateAnswerBuffer(nextRaw, problem.answer);
+      if (!capture.input(nextBuf, problem.answer, clear)) return;
       if (matched) {
         const now = performance.now();
         const elapsedMs = Math.max(1, now - problemStartPerfRef.current);
+        capture.commit(false, elapsedMs);
         attemptsRef.current.push({ op: problem.op, elapsedMs });
-        soundEngine.playSolve(state.prefs.sound);
+        if (!state.prefs.studio.blind) soundEngine.playSolve(state.prefs.sound);
         const nextProblem = generateSprintProblem(
           configRef.current,
           rngRef.current,
@@ -195,13 +207,20 @@ export function SprintScreen({
         setBuffer(nextBuf);
       }
     },
-    [phase, problem, buffer.length, state.prefs.sound],
+    [capture, phase, problem, buffer.length, state.prefs.sound, state.prefs.studio.blind],
   );
+
+  useRunControls(capture, {
+    prefs: state.prefs, launch, active: phase === 'running', restart: startSprint,
+    finish: finishRun, deadline: config.durationSeconds * 1000,
+    abort: () => { setPhase('setup'); setProblem(null); setBuffer(''); },
+  }, problem);
 
   // Keyboard shortcuts across setup, running, and summary
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || document.querySelector('dialog[open], [role="dialog"]')) return;
+      if ((e.key === 'Enter' || e.key === ' ') && e.target instanceof HTMLElement && e.target.closest('button, a') && isKeyboardNavigating(e.target)) return;
       const target = e.target as HTMLElement | null;
       const isOtherInput =
         target !== null &&
@@ -218,24 +237,6 @@ export function SprintScreen({
       }
 
       if (phase === 'running') {
-        if (e.key === 'Tab') {
-          e.preventDefault();
-          tabArmedAtRef.current = performance.now();
-          return;
-        }
-        if (e.key === 'Enter' && performance.now() - tabArmedAtRef.current < 1000) {
-          e.preventDefault();
-          tabArmedAtRef.current = 0;
-          startSprint();
-          return;
-        }
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          setPhase('setup');
-          setProblem(null);
-          setBuffer('');
-          return;
-        }
         // Global digit capture when input is not directly focused (or readOnly keypad mode)
         if (document.activeElement !== inputRef.current || showKeypad) {
           if (/^[0-9]$/.test(e.key)) {
@@ -244,7 +245,7 @@ export function SprintScreen({
             if (!showKeypad) inputRef.current?.focus();
           } else if (e.key === 'Backspace') {
             e.preventDefault();
-            setBuffer((prev) => prev.slice(0, -1));
+            applyBufferInput(buffer.slice(0, -1));
             if (!showKeypad) inputRef.current?.focus();
           }
         }
@@ -310,17 +311,19 @@ export function SprintScreen({
 
     return (
       <section
+        data-running=""
         aria-label="Active Sprint"
         className={`flex flex-col overflow-hidden ${zen ? 'fixed inset-0 z-30 bg-bg' : 'min-h-0 w-full flex-1'}`}
       >
         {/* Hairline progress bar across the very top */}
-        <div className="h-[2px] w-full shrink-0 bg-surface-2">
+        <div data-hud-bar="timed" className="h-[2px] w-full shrink-0 bg-surface-2">
           <div
-            className="h-full bg-accent transition-[width] duration-200 ease-linear"
-            style={{ width: `${progressPct}%` }}
+            className="h-full bg-accent"
+            style={{ transform: `scaleX(${progressPct / 100})` }}
           />
         </div>
 
+        <LiveMetrics zen={zen} capture={capture} />
         {zen && (
           <div className="flex justify-end px-4 pt-3">
             <button
@@ -333,34 +336,36 @@ export function SprintScreen({
           </div>
         )}
 
+        {/* Full-width top HUD */}
+        {!zen && (
+          <div data-hud="" className="stage-px flex w-full shrink-0 items-end justify-between pt-2 pb-1 sm:pt-5">
+            <div data-hud-time="">
+              <div className="text-xs font-medium uppercase tracking-wider text-muted">Time</div>
+              <div
+                data-testid="sprint-timer"
+                aria-label={`${remainingSec} seconds remaining`}
+                className={`mt-1 font-mono text-3xl font-semibold tabular-nums ${
+                  remainingSec <= 10 ? 'text-danger' : 'text-text'
+                }`}
+              >
+                {clock}
+              </div>
+            </div>
+            <div data-hud-score="" className="text-right">
+              <div className="text-xs font-medium uppercase tracking-wider text-muted">Score</div>
+              <div
+                data-testid="sprint-solved-count"
+                className="mt-1 font-mono text-3xl font-semibold tabular-nums text-text"
+              >
+                {solvedCount}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Centered run column */}
         <div className="flex min-h-0 flex-1 items-center justify-center px-6">
           <div className="w-full max-w-[40rem]">
-            {!zen && (
-              <div className="flex items-end justify-between">
-                <div>
-                  <div className="text-xs font-medium uppercase tracking-wider text-muted">Time</div>
-                  <div
-                    data-testid="sprint-timer"
-                    aria-label={`${remainingSec} seconds remaining`}
-                    className={`mt-1 font-mono text-3xl font-semibold tabular-nums ${
-                      remainingSec <= 10 ? 'text-danger' : 'text-text'
-                    }`}
-                  >
-                    {clock}
-                  </div>
-                </div>
-                <div className="text-right">
-                  <div className="text-xs font-medium uppercase tracking-wider text-muted">Score</div>
-                  <div
-                    data-testid="sprint-solved-count"
-                    className="mt-1 font-mono text-3xl font-semibold tabular-nums text-text"
-                  >
-                    {solvedCount}
-                  </div>
-                </div>
-              </div>
-            )}
 
             {/* Prompt (fixed height for zero layout shift) */}
             <div className="mt-14 flex h-24 items-center justify-center">
@@ -378,32 +383,37 @@ export function SprintScreen({
               <label htmlFor="sprint-answer-input" className="sr-only">
                 Answer
               </label>
-              <input
-                ref={inputRef}
-                id="sprint-answer-input"
-                data-testid="answer-input"
-                type="text"
-                inputMode={showKeypad ? 'none' : 'numeric'}
-                readOnly={showKeypad}
-                autoComplete="off"
-                aria-label="Arithmetic answer"
-                placeholder="?"
-                value={buffer}
-                onChange={(e) => applyBufferInput(e.target.value)}
-                className="h-20 w-full border-0 border-b-2 border-border bg-transparent text-center font-mono text-5xl font-semibold tabular-nums text-text caret-accent placeholder:text-muted/40 focus:border-accent focus:outline-none"
-              />
+              <AnswerSlot value={buffer}>
+                <input
+                  ref={inputRef}
+                  id="sprint-answer-input"
+                  data-testid="answer-input"
+                  type="text"
+                  inputMode={showKeypad ? 'none' : 'numeric'}
+                  readOnly={showKeypad}
+                  autoComplete="off"
+                  aria-label="Arithmetic answer"
+                  placeholder="?"
+                  value={buffer}
+                  onChange={(e) => applyBufferInput(e.target.value)}
+                  className="h-20 w-full border-0 border-b-2 border-border bg-transparent text-center font-mono text-5xl font-semibold tabular-nums text-text caret-accent placeholder:text-muted/40 focus:border-accent focus:outline-none"
+                />
+              </AnswerSlot>
             </div>
 
+            {showKeypad && !zen && (
+              <button type="button" className="mx-auto mt-3 block px-3 py-1 text-xs text-muted" onClick={abortToSetup}>End sprint</button>
+            )}
             {!zen && !showKeypad && (
               <div className="mt-14 flex flex-col items-center gap-4 text-sm text-muted">
-                <div className="flex flex-wrap items-center justify-center gap-2">
+                <div data-focus-help="" className="flex flex-wrap items-center justify-center gap-2">
                   <kbd className={kbd}>Tab</kbd>
                   <span>+</span>
                   <kbd className={kbd}>Enter</kbd>
-                  <span>to restart</span>
+                  <span>to {state.prefs.studio.restartKey === 'escape' ? 'setup' : 'restart'}</span>
                   <span className="px-1">·</span>
                   <kbd className={kbd}>Esc</kbd>
-                  <span>to setup</span>
+                  <span>to {state.prefs.studio.restartKey === 'escape' ? 'restart' : 'setup'}</span>
                 </div>
                 <div className="flex items-center gap-6">
                   <button
@@ -433,8 +443,8 @@ export function SprintScreen({
         {showKeypad && (
           <NumericKeypad
             onDigit={(digit) => applyBufferInput(buffer + digit)}
-            onBackspace={() => setBuffer((prev) => prev.slice(0, -1))}
-            onClear={() => setBuffer('')}
+            onBackspace={() => applyBufferInput(buffer.slice(0, -1))}
+            onClear={() => applyBufferInput('', true)}
           />
         )}
       </section>
@@ -465,7 +475,7 @@ export function SprintScreen({
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-4">
             <div>
               <p className="text-xs font-semibold uppercase tracking-wider text-muted">
-                Sprint Complete • {config.durationSeconds}s
+                {capture.failure ? 'Sprint ended' : 'Sprint Complete'} · {Math.round(data.durationMs / 1000)}s
               </p>
               <h1 className="mt-1 text-2xl font-bold text-text tabular-nums">
                 {data.solvedCount} Problems Solved
@@ -481,6 +491,7 @@ export function SprintScreen({
             )}
           </div>
 
+          <RunResults reason={capture.failure} />
           <div className="mt-5 grid grid-cols-3 gap-3">
             <div className="rounded-lg border border-border bg-surface-2 p-3">
               <div className="text-xs text-muted">Speed</div>
@@ -605,7 +616,7 @@ export function SprintScreen({
       aria-label="Sprint Setup"
       className="flex w-full flex-1 flex-col overflow-x-clip"
     >
-      <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col px-4 py-6 sm:px-6">
+      <div className="stage-px flex w-full flex-1 flex-col py-6">
         {/* Compact Protocol Control Bar */}
         <div className="mb-4">
           <div className="mx-auto w-full max-w-2xl">
@@ -710,7 +721,7 @@ export function SprintScreen({
                   <line x1="16" x2="16" y1="18" y2="22" />
                 </svg>
                 <span>Ranges</span>
-                <span className="rounded bg-accent/15 px-1.5 py-0.5 font-mono text-[10px] capitalize text-accent">
+                <span className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] capitalize text-accent">
                   {config.presetId}
                 </span>
               </button>
@@ -831,7 +842,7 @@ export function SprintScreen({
         {/* Centered Sprint Protocol Hero & Dual Marquee */}
         <div className="relative flex w-full flex-1 flex-col items-center justify-center">
           <div className="flex w-full flex-col items-center pb-10 pt-6">
-            <div className="w-full max-w-3xl">
+            <div className="w-full">
               <div className="flex items-center gap-3">
                 <span className="font-mono text-[11px] font-semibold text-accent">
                   00
@@ -943,67 +954,67 @@ export function SprintScreen({
                 </div>
               </div>
             </div>
+          </div>
+        </div>
+      </div>
 
-            {/* Dual Counter-Scrolling Equation & Technique Marquees */}
+      {/* Full-bleed Dual Counter-Scrolling Equation & Technique Marquees */}
+      <div
+        aria-hidden="true"
+        data-testid="sprint-protocol-marquee"
+        className="lp-marquee-wrap mt-auto w-full select-none pb-2"
+      >
+        <div className="border-y border-border bg-surface/40 py-4">
+          <div className="stats-marquee-mask overflow-hidden">
             <div
-              aria-hidden="true"
-              data-testid="sprint-protocol-marquee"
-              className="lp-marquee-wrap relative left-1/2 mt-16 w-screen -translate-x-1/2 select-none"
+              className="lp-marquee"
+              data-reverse="false"
+              style={{ '--dur': '105s' } as CSSProperties}
             >
-              <div className="border-y border-border bg-surface/40 py-4">
-                <div className="stats-marquee-mask overflow-hidden">
-                  <div
-                    className="lp-marquee"
-                    data-reverse="false"
-                    style={{ '--dur': '105s' } as CSSProperties}
-                  >
-                    {[0, 1].map((copy) => (
-                      <div key={copy} className="flex shrink-0 items-center">
-                        {ALL_TRICKS.map((trick) => {
-                          const ex = trick.workedExamples[0];
-                          return (
-                            <span
-                              key={`${copy}-${trick.id}`}
-                              className="flex shrink-0 items-center font-mono text-xl font-semibold tracking-tight sm:text-2xl"
-                            >
-                              <span className="whitespace-nowrap">
-                                <span className="text-text">{ex.display}</span>
-                                <span className="mx-3 text-muted">=</span>
-                                <span className="text-accent">{ex.answer}</span>
-                              </span>
-                              <span className="mx-6 text-muted">·</span>
-                            </span>
-                          );
-                        })}
-                      </div>
-                    ))}
-                  </div>
+              {[0, 1].map((copy) => (
+                <div key={copy} className="flex shrink-0 items-center">
+                  {ALL_TRICKS.map((trick) => {
+                    const ex = trick.workedExamples[0];
+                    return (
+                      <span
+                        key={`${copy}-${trick.id}`}
+                        className="flex shrink-0 items-center font-mono text-xl font-semibold tracking-tight sm:text-2xl"
+                      >
+                        <span className="whitespace-nowrap">
+                          <span className="text-text">{ex.display}</span>
+                          <span className="mx-3 text-muted">=</span>
+                          <span className="text-accent">{ex.answer}</span>
+                        </span>
+                        <span className="mx-6 text-muted">·</span>
+                      </span>
+                    );
+                  })}
                 </div>
-              </div>
+              ))}
+            </div>
+          </div>
+        </div>
 
-              <div className="border-b border-border py-2.5">
-                <div className="stats-marquee-mask overflow-hidden">
-                  <div
-                    className="lp-marquee"
-                    data-reverse="true"
-                    style={{ '--dur': '135s' } as CSSProperties}
-                  >
-                    {[0, 1].map((copy) => (
-                      <div key={copy} className="flex shrink-0 items-center">
-                        {ALL_TRICKS.map((trick) => (
-                          <span
-                            key={`${copy}-${trick.id}`}
-                            className="flex shrink-0 items-center font-mono text-[11px] uppercase tracking-[0.2em] text-muted"
-                          >
-                            <span className="whitespace-nowrap">{trick.title}</span>
-                            <span className="mx-6 text-muted">—</span>
-                          </span>
-                        ))}
-                      </div>
-                    ))}
-                  </div>
+        <div className="border-b border-border py-2.5">
+          <div className="stats-marquee-mask overflow-hidden">
+            <div
+              className="lp-marquee"
+              data-reverse="true"
+              style={{ '--dur': '135s' } as CSSProperties}
+            >
+              {[0, 1].map((copy) => (
+                <div key={copy} className="flex shrink-0 items-center">
+                  {ALL_TRICKS.map((trick) => (
+                    <span
+                      key={`${copy}-${trick.id}`}
+                      className="flex shrink-0 items-center font-mono text-[11px] uppercase tracking-[0.2em] text-muted"
+                    >
+                      <span className="whitespace-nowrap">{trick.title}</span>
+                      <span className="mx-6 text-muted">—</span>
+                    </span>
+                  ))}
                 </div>
-              </div>
+              ))}
             </div>
           </div>
         </div>

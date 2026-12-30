@@ -1,3 +1,6 @@
+import { awardXp, lifetimeXp } from '../engine/xp';
+import { runMetrics } from '../engine/telemetry';
+import { clearCommunity } from './community';
 import {
   createContext,
   useCallback,
@@ -9,6 +12,7 @@ import {
   type ReactNode,
 } from 'react';
 import {
+  computeStreaks,
   formatSprintConfigLabel,
   getConfigFingerprint,
   isNewPersonalBest,
@@ -59,6 +63,7 @@ type StoreAction =
       summary: SprintSummary;
       startedAtIso: string;
       runId: string;
+      capture: RunCapture;
     }
   | {
       type: 'UPDATE_TRICK_MASTERY';
@@ -92,6 +97,25 @@ type StoreAction =
   | { type: 'SET_STORAGE_FAILED'; failed: boolean }
   | { type: 'TRIM_RUNS_TO'; count: number };
 
+type RunCapture = Pick<SessionRecord, 'replay' | 'drill' | 'incomplete' | 'replayTruncated'>;
+
+function addSession(state: PersistedState, record: SessionRecord, dateKey: string) {
+  const activity = { ...state.activity };
+  const day = activity[dateKey] ?? { problems: 0, sessions: 0 };
+  if (record.solvedCount > 0) {
+    activity[dateKey] = { problems: day.problems + record.solvedCount, sessions: day.sessions + 1 };
+  }
+  const { currentStreak } = computeStreaks(activity, dateKey);
+  const xp = awardXp(record, currentStreak, day.problems === 0);
+  const run = { ...record, xp, metrics: runMetrics(record) };
+  if (!state.prefs.studio.recordReplay) delete run.replay;
+  return {
+    meta: { ...state.meta, xp: (state.meta.xp ?? lifetimeXp(state.runs)) + xp },
+    runs: boundRuns([run, ...state.runs]),
+    activity: boundActivityMap(activity),
+  };
+}
+
 function storeReducer(state: StoreInternalState, action: StoreAction): StoreInternalState {
   switch (action.type) {
     case 'UPDATE_PREFS': {
@@ -108,7 +132,7 @@ function storeReducer(state: StoreInternalState, action: StoreAction): StoreInte
       const fingerprint = getConfigFingerprint(config);
       const configLabel = formatSprintConfigLabel(config);
       const existingPB = state.persisted.pbs[fingerprint] ?? null;
-      const isPB = isNewPersonalBest(summary, existingPB);
+      const isPB = !action.capture.incomplete && isNewPersonalBest(summary, existingPB);
 
       const nextPbs = { ...state.persisted.pbs };
       if (isPB) {
@@ -145,6 +169,7 @@ function storeReducer(state: StoreInternalState, action: StoreAction): StoreInte
       }
 
       const newRun: SessionRecord = {
+        ...action.capture,
         id: runId,
         mode: 'sprint',
         startedAt: startedAtIso,
@@ -158,28 +183,13 @@ function storeReducer(state: StoreInternalState, action: StoreAction): StoreInte
         isPB,
       };
 
-      const nextActivity = { ...state.persisted.activity };
-      if (summary.solvedCount >= 1) {
-        const dateKey = toLocalDateKey(new Date(startedAtIso));
-        const prevDay = nextActivity[dateKey] ?? { problems: 0, sessions: 0 };
-        nextActivity[dateKey] = {
-          problems: prevDay.problems + summary.solvedCount,
-          sessions: prevDay.sessions + 1,
-        };
-      }
-
       return {
         ...state,
         persisted: {
           ...state.persisted,
-          prefs: {
-            ...state.persisted.prefs,
-            lastSprintConfig: config,
-          },
-          runs: boundRuns([newRun, ...state.persisted.runs]),
+          ...addSession(state.persisted, newRun, toLocalDateKey(new Date(startedAtIso))),
           pbs: nextPbs,
           opStats: nextOpStats,
-          activity: boundActivityMap(nextActivity),
         },
       };
     }
@@ -233,20 +243,11 @@ function storeReducer(state: StoreInternalState, action: StoreAction): StoreInte
     }
     case 'RECORD_PRACTICE_SESSION': {
       const { record, dateKey } = action;
-      const nextActivity = { ...state.persisted.activity };
-      if (record.solvedCount >= 1) {
-        const prevDay = nextActivity[dateKey] ?? { problems: 0, sessions: 0 };
-        nextActivity[dateKey] = {
-          problems: prevDay.problems + record.solvedCount,
-          sessions: prevDay.sessions + 1,
-        };
-      }
       return {
         ...state,
         persisted: {
           ...state.persisted,
-          runs: boundRuns([record, ...state.persisted.runs]),
-          activity: boundActivityMap(nextActivity),
+          ...addSession(state.persisted, record, dateKey),
         },
       };
     }
@@ -271,6 +272,7 @@ function storeReducer(state: StoreInternalState, action: StoreAction): StoreInte
       fresh.prefs = {
         ...fresh.prefs,
         themeId: state.persisted.prefs.themeId,
+        studio: state.persisted.prefs.studio,
         sound: state.persisted.prefs.sound,
         reducedMotion: state.persisted.prefs.reducedMotion,
         keypad: state.persisted.prefs.keypad,
@@ -305,6 +307,7 @@ interface ArithmaStoreContextValue {
     config: SprintConfig,
     summary: SprintSummary,
     startedAtIso: string,
+    capture: RunCapture,
   ) => { isPB: boolean };
   updateTrickMastery: (trickId: TrickId, nextRecord: TrickMasteryRecord) => void;
   updateFactoringMastery: (
@@ -429,10 +432,10 @@ export function ArithmaStoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const recordSprintRun = useCallback(
-    (config: SprintConfig, summary: SprintSummary, startedAtIso: string) => {
+    (config: SprintConfig, summary: SprintSummary, startedAtIso: string, capture: RunCapture) => {
       const fingerprint = getConfigFingerprint(config);
       const existingPB = latestPersistedRef.current.pbs[fingerprint] ?? null;
-      const isPB = isNewPersonalBest(summary, existingPB);
+      const isPB = !capture.incomplete && isNewPersonalBest(summary, existingPB);
       const runId = `sprint-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       dispatch({
         type: 'RECORD_SPRINT_RUN',
@@ -440,6 +443,7 @@ export function ArithmaStoreProvider({ children }: { children: ReactNode }) {
         summary,
         startedAtIso,
         runId,
+        capture,
       });
       return { isPB };
     },
@@ -510,6 +514,7 @@ export function ArithmaStoreProvider({ children }: { children: ReactNode }) {
   );
 
   const resetAllData = useCallback(() => {
+    clearCommunity();
     dispatch({ type: 'RESET_ALL' });
   }, []);
 

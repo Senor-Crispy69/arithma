@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useDialog } from '../hooks/useDialog';
 
 interface ShortcutModalProps {
   open: boolean;
@@ -9,8 +9,9 @@ const SHORTCUT_GROUPS = [
   {
     title: 'Global Navigation (Outside Runs)',
     items: [
-      ['1 – 7', 'Switch Sprint, Tricks, Practice, Carry, Factoring, AMC, Stats'],
-      ['T', 'Cycle through the 6 light & dark themes'],
+      ['Ctrl / ⌘ K', 'Open command palette (Esc outside runs)'],
+      ['0 – 8', 'Studio, Sprint, Tricks, Practice, Carry, Factoring, AMC, Stats, Community'],
+      ['T', 'Cycle theme shortcuts'],
       ['?', 'Toggle this shortcuts reference'],
     ],
   },
@@ -34,28 +35,16 @@ const SHORTCUT_GROUPS = [
 ] as const;
 
 export function ShortcutModal({ open, onClose }: ShortcutModalProps) {
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' || e.key === '?') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  return open ? <ShortcutDialog onClose={onClose}/> : null;
+}
 
-  if (!open) return null;
-
+function ShortcutDialog({onClose}: Pick<ShortcutModalProps, 'onClose'>) {
+  const ref = useDialog();
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-bg/80 p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="shortcuts-title"
-    >
-      <div className="w-full max-w-md rounded-lg border border-border bg-surface p-5 shadow-lg">
+    <dialog ref={ref} className="studio-dialog w-[min(32rem,96vw)]" onCancel={onClose}
+      onClick={e => { if (e.currentTarget === e.target) onClose(); }}
+      onKeyDown={e => { if (e.key === '?') onClose(); }} aria-labelledby="shortcuts-title">
+      <div className="p-5">
         <div className="flex items-center justify-between border-b border-border pb-3">
           <h2 id="shortcuts-title" className="text-base font-semibold text-text">
             Keyboard Shortcuts
@@ -89,6 +78,6 @@ export function ShortcutModal({ open, onClose }: ShortcutModalProps) {
           ))}
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

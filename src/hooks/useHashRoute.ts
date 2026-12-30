@@ -8,7 +8,9 @@ export type ScreenId =
   | 'carry'
   | 'factoring'
   | 'amc'
-  | 'stats';
+  | 'community'
+  | 'stats'
+  | 'privacy';
 
 const SCREEN_HASHES: Record<ScreenId, string> = {
   home: '#/',
@@ -19,10 +21,14 @@ const SCREEN_HASHES: Record<ScreenId, string> = {
   factoring: '#/factoring',
   amc: '#/amc',
   stats: '#/stats',
+  community: '#/community',
+  privacy: '#/privacy',
 };
 
 export function parseHashScreen(hash: string): ScreenId {
   const clean = hash.replace(/^#\/?/, '').toLowerCase();
+  if (clean === 'privacy') return 'privacy';
+  if (clean === 'community') return 'community';
   if (clean === 'library') return 'library';
   if (clean === 'practice') return 'practice';
   if (clean === 'carry') return 'carry';
@@ -34,9 +40,13 @@ export function parseHashScreen(hash: string): ScreenId {
 }
 
 export function useHashRoute(): [ScreenId, (next: ScreenId) => void] {
-  const [screen, setScreen] = useState<ScreenId>(() =>
-    typeof window !== 'undefined' ? parseHashScreen(window.location.hash) : 'home',
-  );
+  const [screen, setScreen] = useState<ScreenId>(() => {
+    if (typeof window === 'undefined') return 'home';
+    if (!window.location.hash && window.location.pathname.replace(/\/+$/, '') === '/privacy') {
+      return 'privacy';
+    }
+    return parseHashScreen(window.location.hash);
+  });
 
   useEffect(() => {
     const onHashChange = () => {

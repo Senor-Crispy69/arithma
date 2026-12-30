@@ -1,3 +1,5 @@
+import { useArithmaStore } from '../state/store';
+import { DigitGrid } from './DigitGrid';
 interface AlgebraKeypadProps {
   onToken: (token: string) => void;
   onBackspace: () => void;
@@ -10,14 +12,17 @@ interface AlgebraKeypadProps {
 }
 
 const ALGEBRA_TOKENS = ['x', 'y', '(', ')', '+', '-', '^', '*'] as const;
-const DIGIT_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const;
-
 export function AlgebraKeypad({
   onToken,
   onBackspace,
   onClear,
   actions,
 }: AlgebraKeypadProps) {
+  const { state } = useArithmaStore();
+  const tokens = state.prefs.studio.algebraOrder === 'operators first'
+    ? [...ALGEBRA_TOKENS.slice(4), ...ALGEBRA_TOKENS.slice(0, 4)]
+    : ALGEBRA_TOKENS;
+
   return (
     <div
       data-testid="algebra-keypad"
@@ -44,7 +49,7 @@ export function AlgebraKeypad({
       )}
 
       <div className="mb-1.5 grid grid-cols-8 gap-1">
-        {ALGEBRA_TOKENS.map((tok) => (
+        {tokens.map((tok) => (
           <button
             key={tok}
             type="button"
@@ -56,40 +61,7 @@ export function AlgebraKeypad({
         ))}
       </div>
 
-      <div className="grid grid-cols-3 gap-1">
-        {DIGIT_KEYS.map((digit) => (
-          <button
-            key={digit}
-            type="button"
-            onClick={() => onToken(digit)}
-            className="h-10 rounded-md border border-border bg-surface-2 font-mono text-base font-semibold text-text active:bg-accent active:text-accent-fg"
-          >
-            {digit}
-          </button>
-        ))}
-        <button
-          type="button"
-          onClick={onClear}
-          className="h-10 rounded-md border border-border bg-bg font-sans text-xs font-semibold uppercase tracking-wide text-muted active:bg-surface-2"
-        >
-          Clear
-        </button>
-        <button
-          type="button"
-          onClick={() => onToken('0')}
-          className="h-10 rounded-md border border-border bg-surface-2 font-mono text-base font-semibold text-text active:bg-accent active:text-accent-fg"
-        >
-          0
-        </button>
-        <button
-          type="button"
-          onClick={onBackspace}
-          aria-label="Backspace"
-          className="h-10 rounded-md border border-border bg-bg font-mono text-base font-semibold text-text active:bg-surface-2"
-        >
-          ⌫
-        </button>
-      </div>
+      <DigitGrid onDigit={onToken} onClear={onClear} onBackspace={onBackspace} />
     </div>
   );
 }

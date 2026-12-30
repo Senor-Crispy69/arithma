@@ -1,0 +1,125 @@
+/* Settings are applied synchronously by useStudio. All motion is transform / opacity. */
+html:root :focus-visible { outline-width: var(--focus-width, 2px); }
+html[data-borders="strong"] body {
+  --border: color-mix(in srgb, var(--text) 38%, var(--bg));
+}
+main .rounded-xl.border { border-radius: var(--panel-radius); }
+[data-density="compact"] main .rounded-xl.border { padding: .75rem; }
+[data-density="spacious"] main .rounded-xl.border { padding: 1.6rem; }
+[data-marquee="false"] [data-testid$="-protocol-marquee"],
+[data-help="false"] [data-focus-help],
+[data-timer="hidden"] [data-hud-bar],
+[data-timer="text"] [data-hud-bar],
+[data-timer="mini"] [data-hud-bar] { display: none; }
+[data-prompt-motion="false"] [data-running] .lp-pop { animation: none; }
+[data-running]:focus-within [data-focus-help]:not(:focus-within,:hover) { opacity: var(--focus-opacity); }
+[data-hud-bar] { height: var(--timer-height); }
+[data-hud-bar] > * {
+  background: var(--timer-color);
+  transform-origin: var(--timer-origin) !important;
+}
+[data-timer="bar"] [data-running]:has([data-hud-bar="timed"]) [data-hud-time],
+[data-timer="hidden"] [data-hud-time],
+[data-solved="false"] [data-hud-score],
+[data-flash="false"] [data-testid$="post-solve-flash"] { visibility: hidden; }
+:is([data-hud-time], [data-hud-score]) .tabular-nums {
+  font-weight: var(--hud-weight);
+  font-size: calc(var(--hud-scale) * clamp(1.25rem, 4vw, 1.875rem));
+}
+[data-timer="mini"] [data-hud-time] .tabular-nums { font-size: calc(.9rem * var(--hud-scale)); }
+[data-timer="mini"] [data-hud-time] > :first-child:not(:only-child) { display: none; }
+
+[data-running] [data-testid$="problem-display"] {
+  width: 100%;
+  text-align: var(--prompt-align);
+  font-size: calc(var(--prompt-scale) * var(--prompt-size, clamp(1.6rem, 10vw, 4.5rem)));
+  font-weight: var(--prompt-weight);
+  letter-spacing: var(--prompt-tracking);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+[data-testid="carry-problem-display"],
+[data-testid="factoring-problem-display"] { --prompt-size: clamp(1.3rem, 6vw, 3rem); }
+[data-testid="amc-problem-question"] {
+  text-align: var(--prompt-align);
+  font-size: calc(1rem * var(--prompt-scale));
+  font-weight: var(--prompt-weight);
+  letter-spacing: var(--prompt-tracking);
+}
+
+.answer-slot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  padding-inline: .1ch;
+  font-family: var(--font-mono);
+  font-size: calc(var(--answer-scale) * clamp(1.75rem, 7vw, 3rem));
+  font-weight: var(--answer-weight);
+  line-height: 1;
+}
+.answer-slot:has(#factoring-answer-input) {
+  font-size: calc(var(--answer-scale) * clamp(1.15rem, 5vw, 1.875rem));
+}
+.answer-slot input {
+  min-width: 0;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: var(--answer-align);
+  letter-spacing: var(--answer-tracking);
+  caret-color: transparent;
+}
+.answer-slot input:focus-visible { outline: none; }
+[data-placeholder="false"] .answer-slot input::placeholder { color: transparent; }
+[data-underline="bold"] .answer-slot input { border-bottom-width: 4px; }
+[data-underline="focus only"] .answer-slot input:not(:focus) { border-color: transparent; }
+.answer-caret {
+  position: absolute;
+  left: var(--caret-origin, 50%);
+  width: var(--caret-width);
+  height: 1em;
+  background: var(--caret-color);
+  pointer-events: none;
+  transform: translateX(var(--caret-position, 0px));
+  transition: transform var(--caret-pace) ease-out;
+}
+[data-answer="right"] .answer-caret { margin-left: calc(-1 * var(--caret-width)); }
+[data-caret="block"] .answer-caret { width: .95ch; opacity: .6; }
+[data-caret="underline"] .answer-caret { width: 1ch; height: var(--caret-width); margin-top: .95em; }
+[data-answer="right"] :is([data-caret="block"], [data-caret="underline"]) .answer-caret { margin-left: -1ch; }
+[data-blink="true"] .answer-caret { animation: studio-blink var(--caret-period) steps(1) infinite; }
+[data-caret="off"] .answer-caret,
+.answer-slot[data-selected="true"] .answer-caret,
+.answer-slot:not(:focus-within,:has([readonly])) .answer-caret { display: none; }
+@keyframes studio-blink { 55% { opacity: 0; } }
+
+:is([data-testid="numeric-keypad"], [data-testid="algebra-keypad"]) {
+  max-width: var(--pad-width);
+  touch-action: manipulation;
+  --key-height: 44px;
+}
+[data-testid="algebra-keypad"] { --key-height: 40px; }
+[data-pad-size="compact"] .digit-grid { --key-height: 36px; }
+[data-pad-size="large"] .digit-grid { --key-height: min(52px, 7dvh); }
+[data-pad-align="left"] [data-testid$="-keypad"] { margin-left: 0; }
+[data-pad-align="right"] [data-testid$="-keypad"] { margin-right: 0; }
+.digit-grid { gap: var(--pad-gap); }
+.digit-grid button {
+  height: var(--key-height);
+  font-family: var(--font-mono);
+  font-size: var(--pad-font);
+  font-weight: var(--pad-weight);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--pad-radius);
+  background: var(--surface-2);
+}
+.digit-grid .edit-key {
+  background: var(--bg);
+  color: var(--muted);
+  font-size: min(var(--pad-font), 15px);
+}
+[data-pad-style="outlined"] .digit-grid button { background: transparent; border-color: var(--muted); }
+[data-pad-style="flat"] .digit-grid button { border-color: transparent; background: transparent; }
+html .digit-grid button:active { background: var(--accent); color: var(--accent-fg); }
+

@@ -1,13 +1,16 @@
 import { useMemo, useState } from 'react';
+import { stepCalendarDateKey, toLocalDateKey } from '../engine/scoring';
 import type { SessionRecord } from '../engine/types';
 
-type DurationFilter = '120' | '60' | '30' | 'all';
+type DurationFilter = '300' | '180' | '120' | '60' | '30' | 'all';
 type RangeFilter = '7' | '30' | '90' | 'all';
 
 const DURATION_OPTIONS: readonly { id: DurationFilter; label: string }[] = [
-  { id: '120', label: '120s Standard' },
-  { id: '60', label: '60s' },
   { id: '30', label: '30s' },
+  { id: '60', label: '60s' },
+  { id: '120', label: '120s' },
+  { id: '180', label: '180s' },
+  { id: '300', label: '300s' },
   { id: 'all', label: 'All' },
 ];
 
@@ -34,7 +37,7 @@ function Segmented<T extends string>({
   label: string;
 }) {
   return (
-    <div role="group" aria-label={label} className="flex items-center gap-0.5 rounded-lg border border-border bg-bg p-0.5">
+    <div role="group" aria-label={label} className="flex flex-wrap items-center gap-0.5 rounded-lg border border-border bg-bg p-0.5">
       {options.map((opt) => {
         const active = opt.id === value;
         return (
@@ -55,25 +58,24 @@ function Segmented<T extends string>({
   );
 }
 
-export function ScoreProgressionChart({ runs }: { runs: readonly SessionRecord[] }) {
-  const [duration, setDuration] = useState<DurationFilter>('120');
+export function ScoreProgressionChart({ runs, limit = 60 }: { runs: readonly SessionRecord[]; limit?: number }) {
+  const [duration, setDuration] = useState<DurationFilter>('all');
   const [range, setRange] = useState<RangeFilter>('all');
   const [hovered, setHovered] = useState<number | null>(null);
 
   const points = useMemo(() => {
-    const cutoff = range === 'all' ? 0 : Date.now() - Number(range) * 86_400_000;
+    const cutoff = range === 'all' ? '' : stepCalendarDateKey(toLocalDateKey(new Date()), 1 - Number(range));
     const filtered = [...runs]
-      .filter((r) => r.mode === 'sprint')
+      .filter((r) => r.mode === 'sprint' && !r.incomplete)
       .filter((r) => duration === 'all' || Math.round(r.durationMs / 1000) === Number(duration))
-      .filter((r) => new Date(r.startedAt).getTime() >= cutoff)
-      .reverse()
-      .slice(-60);
+      .filter((r) => toLocalDateKey(new Date(r.startedAt)) >= cutoff)
+      .reverse();
     return filtered.map((run, i) => {
       const windowRuns = filtered.slice(Math.max(0, i - WINDOW + 1), i + 1);
       const avg = windowRuns.reduce((s, r) => s + r.solvedCount, 0) / windowRuns.length;
       return { run, score: run.solvedCount, avg: Math.round(avg * 10) / 10 };
-    });
-  }, [runs, duration, range]);
+    }).slice(-limit);
+  }, [runs, duration, range, limit]);
 
   const width = 720;
   const height = 220;
@@ -98,11 +100,11 @@ export function ScoreProgressionChart({ runs }: { runs: readonly SessionRecord[]
       ? `${avgPath} L ${xAt(points.length - 1).toFixed(1)} ${yAt(0)} L ${xAt(0).toFixed(1)} ${yAt(0)} Z`
       : '';
 
-  const focus = hovered !== null ? points[hovered] : points[points.length - 1];
+  const focus = points[hovered ?? -1] ?? points[points.length - 1];
 
   return (
     <div className="rounded-xl border border-border bg-surface p-4 sm:p-5">
-      <div className="mb-4 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+      <div className="mb-4 flex flex-col justify-between gap-3 lg:flex-row lg:items-center">
         <div>
           <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">
             Score Progression &amp; {WINDOW}-Run Rolling Average
@@ -150,13 +152,12 @@ export function ScoreProgressionChart({ runs }: { runs: readonly SessionRecord[]
         )}
       </div>
 
-      <div className="rounded-lg border border-border bg-bg p-3">
+      {points.length > 0 && <div className="rounded-lg border border-border bg-bg p-3">
         <svg
           viewBox={`0 0 ${width} ${height}`}
-          className="h-52 w-full overflow-visible"
+          className="h-auto w-full overflow-visible"
           role="img"
           aria-label={`Score progression and ${WINDOW}-run rolling average chart, ${points.length} runs`}
-          onMouseLeave={() => setHovered(null)}
         >
           {[0, 0.25, 0.5, 0.75, 1].map((f) => {
             const v = yMax * (1 - f);
@@ -192,8 +193,6 @@ export function ScoreProgressionChart({ runs }: { runs: readonly SessionRecord[]
                 strokeWidth="2.25"
                 strokeLinecap="round"
                 strokeLinejoin="round"
-                pathLength={1}
-                className="stats-draw"
               />
             </>
           )}
@@ -212,18 +211,17 @@ export function ScoreProgressionChart({ runs }: { runs: readonly SessionRecord[]
                 r={hovered === i ? 4.5 : 2.8}
                 fill={hovered === i ? 'var(--accent)' : 'var(--muted)'}
                 fillOpacity={hovered === i ? 1 : 0.6}
-                style={{ transition: 'r 150ms, fill 150ms' }}
               />
             </g>
           ))}
 
-          {points.length === 0 && (
-            <text x={width / 2} y={padT + innerH * 0.375 + 4} textAnchor="middle" fontSize="12" fill="var(--muted)">
-              Complete a Sprint to start your progression curve.
-            </text>
-          )}
         </svg>
-      </div>
+        {points.length > 1 && <input type="range" aria-label="Inspect sprint score"
+          className="block w-full accent-accent" min={1} max={points.length}
+          value={hovered !== null && points[hovered] ? hovered + 1 : points.length}
+          aria-valuetext={`Score ${focus?.score}, rolling average ${focus?.avg}`}
+          onChange={e => setHovered(Number(e.target.value) - 1)} />}
+      </div>}
     </div>
   );
 }

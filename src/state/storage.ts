@@ -1,3 +1,5 @@
+import { DEFAULT_STUDIO, normalizeStudio, type StudioSettings } from '../engine/settings';
+import { limitReplays } from '../engine/replay';
 import {
   createInitialAmcMasteryMap,
   DEFAULT_AMC_SETUP,
@@ -9,6 +11,7 @@ import {
   isCarryRungId,
 } from '../engine/carry';
 import {
+  isValidRun,
   isValidAmcSetup,
   isValidCarrySetup,
   isValidFactoringSetup,
@@ -27,7 +30,6 @@ import type {
   AmcTopicId,
   CarryRungId,
   CarrySetup,
-  ContestDifficultyFilter,
   DailyActivityMap,
   FactoringSetup,
   FactoringTopicId,
@@ -48,6 +50,7 @@ export type KeypadMode = 'auto' | 'always' | 'never';
 
 export interface UserPrefs {
   themeId: ThemeId;
+  studio: StudioSettings;
   sound: SoundMode;
   reducedMotion: ReducedMotionMode;
   keypad: KeypadMode;
@@ -63,6 +66,7 @@ export type LifetimeOpStats = Record<Operation, { solved: number; totalMs: numbe
 export interface StorageMeta {
   schemaVersion: 1;
   createdAt: string;
+  xp?: number;
 }
 
 export interface PersistedState {
@@ -117,6 +121,7 @@ export function getDefaultThemeId(): ThemeId {
 export function createDefaultPrefs(): UserPrefs {
   return {
     themeId: getDefaultThemeId(),
+    studio: DEFAULT_STUDIO,
     sound: 'off',
     reducedMotion: 'auto',
     keypad: 'auto',
@@ -180,10 +185,6 @@ function isOperation(value: unknown): value is Operation {
   return value === 'add' || value === 'sub' || value === 'mul' || value === 'div';
 }
 
-function isContestDifficultyFilter(value: unknown): value is ContestDifficultyFilter {
-  return value === 'mixed' || value === 'early' || value === 'mid' || value === 'late';
-}
-
 function isPracticeScope(value: unknown): value is PracticeSetup['scope'] {
   if (!isObject(value)) return false;
   if (value.kind === 'all') return true;
@@ -199,14 +200,16 @@ function isValidSprintConfig(value: unknown): value is SprintConfig {
     return false;
   }
   if (!isObject(value.addRange) || !isObject(value.mulRange)) return false;
+  if (typeof value.presetId !== 'string' || !['standard','gentle','heavy','custom'].includes(value.presetId)) return false;
   const candidate = value as unknown as SprintConfig;
   return validateSprintConfig(candidate).valid;
 }
 
 type StoredLegacyOrModernPrefs = Omit<
   UserPrefs,
-  'lastFactoringSetup' | 'lastAmcSetup' | 'lastCarrySetup'
+  'lastFactoringSetup' | 'lastAmcSetup' | 'lastCarrySetup' | 'studio'
 > & {
+  studio?: StudioSettings;
   lastFactoringSetup?: FactoringSetup;
   lastAmcSetup?: AmcSetup;
   lastCarrySetup?: CarrySetup;
@@ -255,48 +258,7 @@ export function validatePrefs(value: unknown): value is StoredLegacyOrModernPref
   return true;
 }
 
-export function validateSessionRecord(value: unknown): value is SessionRecord {
-  if (!isObject(value)) return false;
-  if (typeof value.id !== 'string' || value.id.length === 0) return false;
-  if (
-    value.mode !== 'sprint' &&
-    value.mode !== 'practice' &&
-    value.mode !== 'factoring' &&
-    value.mode !== 'amc' &&
-    value.mode !== 'carry'
-  ) {
-    return false;
-  }
-  if (typeof value.startedAt !== 'string' || Number.isNaN(Date.parse(value.startedAt))) {
-    return false;
-  }
-  if (!isNonNegativeNumber(value.durationMs)) return false;
-  if (typeof value.configLabel !== 'string') return false;
-  if (!isNonNegativeNumber(value.solvedCount)) return false;
-  if (!isNonNegativeNumber(value.avgMs)) return false;
-  if (typeof value.isPB !== 'boolean') return false;
-  if (value.scope !== undefined && !isPracticeScope(value.scope)) return false;
-  if (
-    value.contestDifficulty !== undefined &&
-    !isContestDifficultyFilter(value.contestDifficulty)
-  ) {
-    return false;
-  }
-  if (
-    value.contestTargetLabel !== undefined &&
-    typeof value.contestTargetLabel !== 'string'
-  ) {
-    return false;
-  }
-  if (
-    value.slowestOp !== undefined &&
-    value.slowestOp !== null &&
-    !isOperation(value.slowestOp)
-  ) {
-    return false;
-  }
-  return true;
-}
+export const validateSessionRecord = isValidRun;
 
 export function validatePersonalBestRecord(value: unknown): value is PersonalBestRecord {
   if (!isObject(value)) return false;
@@ -352,11 +314,12 @@ export function validateActivityMap(value: unknown): value is DailyActivityMap {
 
 export function validateMeta(value: unknown): value is StorageMeta {
   if (!isObject(value)) return false;
-  return value.schemaVersion === 1 && typeof value.createdAt === 'string';
+  return value.schemaVersion === 1 && typeof value.createdAt === 'string'
+    && (value.xp === undefined || (isNonNegativeNumber(value.xp) && Number.isSafeInteger(value.xp)));
 }
 
 export function boundRuns(runs: readonly SessionRecord[]): SessionRecord[] {
-  return runs.slice(0, MAX_STORED_RUNS);
+  return limitReplays(runs.slice(0, MAX_STORED_RUNS));
 }
 
 export function boundActivityMap(activity: DailyActivityMap): DailyActivityMap {
@@ -439,6 +402,7 @@ export function loadPersistedState(): {
 
   const hydratedPrefs: UserPrefs = {
     ...prefsRes.value,
+    studio: normalizeStudio(prefsRes.value.studio),
     lastFactoringSetup:
       prefsRes.value.lastFactoringSetup ?? defaults.prefs.lastFactoringSetup,
     lastAmcSetup: prefsRes.value.lastAmcSetup ?? defaults.prefs.lastAmcSetup,
@@ -578,10 +542,19 @@ export function persistStateImmediate(state: PersistedState): {
     if (!isQuotaError(err) || state.runs.length === 0) {
       return { storageFailed: true, trimmedRunsCount: null };
     }
+    // Preserve summaries in preference to recordings on low-quota devices.
+    if (state.runs.some(run => run.replay)) {
+      try {
+        writeAllKeys({ ...state, runs: limitReplays(state.runs, 0) });
+        return { storageFailed: false, trimmedRunsCount: null };
+      } catch {
+        // Fall through to the legacy summary-only quota retry.
+      }
+    }
     const halfCount = Math.floor(state.runs.length / 2);
     const trimmedState: PersistedState = {
       ...state,
-      runs: state.runs.slice(0, halfCount),
+      runs: limitReplays(state.runs.slice(0, halfCount), 0),
     };
     try {
       writeAllKeys(trimmedState);

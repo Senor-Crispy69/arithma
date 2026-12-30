@@ -1,9 +1,10 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { stepCalendarDateKey, toLocalDateKey } from '../engine/scoring';
 import type { DailyActivityMap } from '../engine/types';
 
 interface CalendarHeatmapProps {
   activity: DailyActivityMap;
+  weekStartsMonday?: boolean;
 }
 
 const MONTH_NAMES = [
@@ -21,13 +22,12 @@ const MONTH_NAMES = [
   'Dec',
 ] as const;
 
-export function CalendarHeatmap({ activity }: CalendarHeatmapProps) {
+export function CalendarHeatmap({ activity, weekStartsMonday = false }: CalendarHeatmapProps) {
+  const [date, setDate] = useState('');
+  const todayKey = toLocalDateKey(new Date());
   const { weeks, monthLabels } = useMemo(() => {
-    const today = new Date();
-    const todayKey = toLocalDateKey(today);
-    const todayDow = today.getDay(); // 0=Sun .. 6=Sat
-    // Start of grid: 51 full weeks prior to this week's Sunday -> 52 columns total
-    const startSundayKey = stepCalendarDateKey(todayKey, -(51 * 7 + todayDow));
+    const todayDow = (new Date(todayKey).getUTCDay() + (weekStartsMonday ? 6 : 0)) % 7;
+    const startKey = stepCalendarDateKey(todayKey, -(51 * 7 + todayDow));
 
     const cols: { key: string; problems: number; sessions: number; inFuture: boolean }[][] = [];
     const labels: { col: number; label: string }[] = [];
@@ -36,7 +36,7 @@ export function CalendarHeatmap({ activity }: CalendarHeatmapProps) {
     for (let w = 0; w < 52; w++) {
       const col: { key: string; problems: number; sessions: number; inFuture: boolean }[] = [];
       for (let d = 0; d < 7; d++) {
-        const key = stepCalendarDateKey(startSundayKey, w * 7 + d);
+        const key = stepCalendarDateKey(startKey, w * 7 + d);
         const inFuture = key > todayKey;
         const entry = activity[key];
         col.push({
@@ -57,14 +57,14 @@ export function CalendarHeatmap({ activity }: CalendarHeatmapProps) {
     }
 
     return { weeks: cols, monthLabels: labels };
-  }, [activity]);
+  }, [activity, todayKey, weekStartsMonday]);
 
   const totals = useMemo(() => {
     let sessions = 0;
     let days = 0;
     for (const col of weeks) {
       for (const cell of col) {
-        if (cell.sessions > 0 || cell.problems > 0) {
+        if (!cell.inFuture && (cell.sessions > 0 || cell.problems > 0)) {
           days += 1;
           sessions += cell.sessions;
         }
@@ -93,7 +93,7 @@ export function CalendarHeatmap({ activity }: CalendarHeatmapProps) {
     <div className="rounded-xl border border-border bg-surface p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">365-Day Activity Heatmap</h2>
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">Daily activity</h2>
           <p className="mt-0.5 font-mono text-[11px] text-muted">
             {totals.sessions} sessions across {totals.days} active days in the last 52 weeks
           </p>
@@ -114,7 +114,7 @@ export function CalendarHeatmap({ activity }: CalendarHeatmapProps) {
         </div>
       </div>
 
-      <div className="mt-3 overflow-x-auto">
+      <div className="mt-3 overflow-x-auto" dir="rtl" role="region" tabIndex={0} aria-label="Weekly activity">
         <svg
           data-testid="calendar-heatmap"
           viewBox={`0 0 ${svgWidth} ${svgHeight}`}
@@ -122,7 +122,7 @@ export function CalendarHeatmap({ activity }: CalendarHeatmapProps) {
           role="img"
           aria-label="52-week daily practice heatmap"
         >
-          {monthLabels.map((m) => (
+          {monthLabels.filter((m, i) => m.col < 51 && (i || (monthLabels[1]?.col ?? 0) > 2)).map((m) => (
             <text
               key={`${m.col}-${m.label}`}
               x={padL + m.col * (cellSize + gap)}
@@ -130,6 +130,7 @@ export function CalendarHeatmap({ activity }: CalendarHeatmapProps) {
               fontSize="9"
               fill="var(--muted)"
               className="font-mono"
+              direction="ltr"
             >
               {m.label}
             </text>
@@ -143,7 +144,8 @@ export function CalendarHeatmap({ activity }: CalendarHeatmapProps) {
             <text
               key={text}
               x={2}
-              y={padT + Number(row) * (cellSize + gap) + 9}
+              y={padT + (Number(row) - Number(weekStartsMonday)) * (cellSize + gap) + 9}
+              direction="ltr"
               fontSize="9"
               fill="var(--muted)"
               className="font-mono"
@@ -165,8 +167,7 @@ export function CalendarHeatmap({ activity }: CalendarHeatmapProps) {
                   rx={2}
                   fill={st.fill}
                   opacity={st.opacity}
-                  className="stats-cell"
-                  style={{ animationDelay: `${(w + d) * 12}ms` }}
+                  onPointerEnter={() => !cell.inFuture && setDate(cell.key)}
                 >
                   {!cell.inFuture && (
                     <title>
@@ -178,6 +179,15 @@ export function CalendarHeatmap({ activity }: CalendarHeatmapProps) {
             }),
           )}
         </svg>
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-2 font-mono text-[11px] text-muted">
+        <input type="date" aria-label="Inspect activity date"
+          className="rounded border border-border bg-bg p-1"
+          min={weeks[0]?.[0]?.key} max={todayKey} value={date || todayKey}
+          onChange={e => setDate(e.target.value)} />
+        <output>
+          {activity[date || todayKey]?.problems ?? 0} solved · {activity[date || todayKey]?.sessions ?? 0} sessions
+        </output>
       </div>
     </div>
   );

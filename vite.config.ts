@@ -42,10 +42,14 @@ export default defineConfig({
         cleanupOutdatedCaches: true,
         globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2,webmanifest}'],
         navigateFallback: 'index.html',
+        navigateFallbackDenylist: [/^\/privacy(?:\/.*)?$/],
       },
     }),
   ],
   test: {
+    // Keep Node's Web Storage implementation from masking jsdom's per-test store.
+    poolOptions: { forks: { execArgv: process.allowedNodeEnvironmentFlags.has('--no-experimental-webstorage')
+      ? ['--no-experimental-webstorage'] : [] } },
     globals: true,
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],

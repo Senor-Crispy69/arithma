@@ -1,3 +1,9 @@
+import { CommandPalette } from './components/CommandPalette';
+import { CommunityScreen } from './screens/CommunityScreen';
+import type { SettingsSection } from './engine/settings';
+import type { DrillTarget } from './engine/weakness';
+import type { QuickLaunch } from './hooks/useRunControls';
+import { useStudio } from './hooks/useStudio';
 import { useCallback, useEffect, useState } from 'react';
 import { FooterBar } from './components/FooterBar';
 import { MotionModePill } from './components/MotionModePill';
@@ -13,8 +19,10 @@ import { FactoringScreen } from './screens/FactoringScreen';
 import { HomeScreen } from './screens/HomeScreen';
 import { LibraryScreen } from './screens/LibraryScreen';
 import { PracticeScreen } from './screens/PracticeScreen';
+import { PrivacyScreen } from './screens/PrivacyScreen';
 import { SprintScreen } from './screens/SprintScreen';
 import { StatsScreen } from './screens/StatsScreen';
+import { CloudSyncProvider } from './state/cloudSync';
 import type { SoundMode } from './state/storage';
 import { ArithmaStoreProvider, useArithmaStore } from './state/store';
 import { getNextThemeId } from './themes/themes';
@@ -34,17 +42,42 @@ function StudioShell() {
   const [screen, navigate] = useHashRoute();
   const [zen, setZen] = useState(false);
   const [activeRun, setActiveRun] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settings, setSettings] = useState<{section?: SettingsSection; query?: string; setup: string} | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [launch, setLaunch] = useState<QuickLaunch>();
+  const [setupVersion, setSetupVersion] = useState(0);
+  const {lastSprintConfig, lastPracticeSetup, lastCarrySetup, lastAmcSetup, lastFactoringSetup} = state.prefs;
+  const setup = JSON.stringify([lastSprintConfig,lastPracticeSetup,lastCarrySetup,lastAmcSetup,lastFactoringSetup]);
+  const openSettings = (section?: SettingsSection, query?: string) => setSettings({section, query, setup});
+  const closeSettings = () => {
+    if (settings?.setup !== setup && !activeRun) {
+      setLaunch(undefined);
+      setSetupVersion(i => i + 1);
+    }
+    setSettings(null);
+  };
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [soundUnavailable, setSoundUnavailable] = useState(false);
 
   const osReduced = useOsReducedMotion();
   const reducedMotionActive = resolveReducedMotion(state.prefs.reducedMotion, osReduced);
 
-  // Sync theme and reduced motion attributes onto <html>
+  useStudio(state.prefs);
   useEffect(() => {
-    document.documentElement.dataset.theme = state.prefs.themeId;
-  }, [state.prefs.themeId]);
+    if (launch && launch.target.mode !== screen) setLaunch(undefined);
+  }, [screen, launch]);
+  useEffect(() => {
+    if (
+      screen === 'home' ||
+      screen === 'library' ||
+      screen === 'stats' ||
+      screen === 'community' ||
+      screen === 'privacy'
+    ) {
+      setActiveRun(false);
+    }
+    document.querySelector('main')?.scrollTo?.(0,0);
+  }, [screen]);
 
   useEffect(() => {
     document.documentElement.dataset.reducedMotion = reducedMotionActive ? 'true' : 'false';
@@ -75,84 +108,59 @@ function StudioShell() {
   const handleNavigate = useCallback(
     (next: ScreenId) => {
       setZen(false);
+      setLaunch(undefined);
       navigate(next);
     },
     [navigate],
   );
 
-  // Global keyboard shortcuts
+  const quickStart = (target: DrillTarget, drill = false) => {
+    setLaunch({target, drill});
+    navigate(target.mode);
+  };
+  const openStats = (id: string) => {
+    handleNavigate('stats');
+    requestAnimationFrame(() => {
+      const section = document.getElementById(id);
+      section?.focus({preventScroll:true});
+      section?.scrollIntoView?.({block:'start'});
+    });
+  };
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      const target = e.target as HTMLElement | null;
-      const inEditable =
-        target !== null &&
-        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT');
-
-      // Z and M work during active runs (answers are digits only), except when typing in text/search inputs
-      const isTextSearchInput =
-        target instanceof HTMLInputElement &&
-        target.type !== 'number' &&
-        target.dataset.testid !== 'answer-input';
-
-      if (inEditable && isTextSearchInput) return;
-
+      if (e.defaultPrevented || e.altKey || document.querySelector('dialog[open], [role="dialog"]')) return;
       const lower = e.key.toLowerCase();
-      if (lower === 'z' && !settingsOpen && !shortcutsOpen) {
+      if ((e.metaKey || e.ctrlKey) && lower === 'k') {
         e.preventDefault();
-        setZen((prev) => !prev);
+        setPaletteOpen(true);
         return;
       }
-      if (lower === 'm' && !settingsOpen && !shortcutsOpen) {
+      if (e.metaKey || e.ctrlKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.matches('input:not([data-testid="answer-input"]), textarea, select, [contenteditable]')) return;
+      if (lower === 'z' || lower === 'm') {
         e.preventDefault();
-        cycleSound();
+        if (lower === 'z') setZen(prev => !prev);
+        else cycleSound();
         return;
       }
-
-      if (activeRun || inEditable || settingsOpen || shortcutsOpen) {
-        return;
-      }
-
-      if (e.key === '1') {
-        e.preventDefault();
-        handleNavigate('sprint');
-      } else if (e.key === '2') {
-        e.preventDefault();
-        handleNavigate('library');
-      } else if (e.key === '3') {
-        e.preventDefault();
-        handleNavigate('practice');
-      } else if (e.key === '4') {
-        e.preventDefault();
-        handleNavigate('carry');
-      } else if (e.key === '5') {
-        e.preventDefault();
-        handleNavigate('factoring');
-      } else if (e.key === '6') {
-        e.preventDefault();
-        handleNavigate('amc');
-      } else if (e.key === '7') {
-        e.preventDefault();
-        handleNavigate('stats');
-      } else if (lower === 't') {
-        e.preventDefault();
-        cycleTheme();
-      } else if (e.key === '?') {
-        e.preventDefault();
-        setShortcutsOpen(true);
-      }
+      if (
+        activeRun ||
+        target?.matches('input, textarea, select, [contenteditable]') ||
+        document.querySelector('[data-running]')
+      ) return;
+      const shortcut = (['home','sprint','library','practice','carry','factoring','amc','stats','community'] as const)[Number(e.key)];
+      if (shortcut && /^[0-8]$/.test(e.key)) handleNavigate(shortcut);
+      else if (lower === 't') cycleTheme();
+      else if (e.key === '?') setShortcutsOpen(true);
+      else if (e.key === 'Escape') setPaletteOpen(true);
+      else return;
+      e.preventDefault();
     };
-
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [
-    activeRun,
-    settingsOpen,
-    shortcutsOpen,
-    cycleTheme,
-    cycleSound,
-    handleNavigate,
-  ]);
+  }, [activeRun, cycleTheme, cycleSound, handleNavigate]);
 
   return (
     <div
@@ -160,34 +168,12 @@ function StudioShell() {
         'relative isolate flex h-dvh max-h-dvh w-full flex-col overflow-hidden bg-bg text-text'
       }
     >
-      {!zen && screen !== 'home' && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none fixed inset-0 z-0 hidden md:block"
-        >
-          <div className="mx-auto flex h-full max-w-5xl justify-between">
-            <span className="block h-full w-px bg-border/60" />
-            <span className="block h-full w-px bg-border/60" />
-          </div>
-        </div>
-      )}
-
       {!zen && (
-        <div className="relative z-40 shrink-0">
-          <TopBar
-            screen={screen}
-            onNavigate={handleNavigate}
-            themeId={state.prefs.themeId}
-            onCycleTheme={cycleTheme}
-            sound={state.prefs.sound}
-            soundUnavailable={soundUnavailable}
-            onCycleSound={cycleSound}
-            zen={zen}
-            onToggleZen={() => setZen((prev) => !prev)}
-            onOpenSettings={() => setSettingsOpen(true)}
-            onOpenShortcuts={() => setShortcutsOpen(true)}
-          />
-        </div>
+        <TopBar screen={screen} active={activeRun} onNavigate={handleNavigate}
+          onToggleZen={() => setZen(true)} onOpenSettings={() => openSettings()} onCommands={() => setPaletteOpen(true)} />
+      )}
+      {zen && !activeRun && (
+        <button type="button" onClick={() => setZen(false)} className="self-end px-4 pt-3 text-xs text-muted">Exit Zen (Z)</button>
       )}
 
       {storageFailed && (
@@ -215,17 +201,20 @@ function StudioShell() {
         </div>
       )}
 
-      <main
+      <main key={setupVersion}
         className={
           activeRun
             ? 'relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden'
             : 'relative z-10 flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain'
         }
       >
-        {screen === 'home' && <HomeScreen onNavigate={handleNavigate} />}
+        {screen === 'home' && <HomeScreen reduced={reducedMotionActive} onStart={quickStart} onNavigate={handleNavigate} />}
+        {screen === 'community' && <CommunityScreen />}
+        {screen === 'privacy' && <PrivacyScreen onBack={() => handleNavigate('home')} />}
 
         {screen === 'sprint' && (
           <SprintScreen
+            launch={launch}
             zen={zen}
             onExitZen={() => setZen(false)}
             onRunActiveChange={setActiveRun}
@@ -247,6 +236,7 @@ function StudioShell() {
 
         {screen === 'practice' && (
           <PracticeScreen
+            launch={launch}
             zen={zen}
             onExitZen={() => setZen(false)}
             onRunActiveChange={setActiveRun}
@@ -256,6 +246,7 @@ function StudioShell() {
 
         {screen === 'carry' && (
           <CarryScreen
+            launch={launch}
             zen={zen}
             onExitZen={() => setZen(false)}
             onRunActiveChange={setActiveRun}
@@ -264,6 +255,7 @@ function StudioShell() {
 
         {screen === 'factoring' && (
           <FactoringScreen
+            launch={launch}
             zen={zen}
             onExitZen={() => setZen(false)}
             onRunActiveChange={setActiveRun}
@@ -272,6 +264,7 @@ function StudioShell() {
 
         {screen === 'amc' && (
           <AmcScreen
+            launch={launch}
             zen={zen}
             onExitZen={() => setZen(false)}
             onRunActiveChange={setActiveRun}
@@ -280,6 +273,7 @@ function StudioShell() {
 
         {screen === 'stats' && (
           <StatsScreen
+            onDrill={target => quickStart(target, true)}
             onGoSprint={() => handleNavigate('sprint')}
             onLaunchPractice={(setup, showMulSwitcher) => {
               launchPractice(setup, showMulSwitcher);
@@ -289,33 +283,28 @@ function StudioShell() {
         )}
       </main>
 
-      {!zen && <FooterBar activeRun={activeRun} />}
+      {!zen && !activeRun && (
+        <FooterBar onTheme={() => openSettings('Themes')} onSound={cycleSound}
+          onCommands={() => setPaletteOpen(true)} onHelp={() => setShortcutsOpen(true)}>
+          <MotionModePill
+            mode={state.prefs.reducedMotion}
+            reducedMotionActive={reducedMotionActive}
+            onToggle={() => updatePrefs({ reducedMotion: reducedMotionActive ? 'off' : 'on' })}
+          />
+        </FooterBar>
+      )}
 
-      <SettingsSheet
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        prefs={state.prefs}
-        soundUnavailable={soundUnavailable}
-        onUpdatePrefs={updatePrefs}
-        onResetAll={resetAllData}
-        onOpenStatsPortability={() => handleNavigate('stats')}
-      />
-
-      <ShortcutModal
-        open={shortcutsOpen}
-        onClose={() => setShortcutsOpen(false)}
-      />
-
+      {paletteOpen && <CommandPalette onClose={() => setPaletteOpen(false)} onNavigate={handleNavigate}
+        onStats={openStats} onSettings={openSettings} onSound={cycleSound} onZen={() => setZen(prev => !prev)}
+        onHelp={() => setShortcutsOpen(true)}/>}
+      {settings && <SettingsSheet open onClose={closeSettings}
+        initialSection={settings.section} initialQuery={settings.query}
+        prefs={state.prefs} soundUnavailable={soundUnavailable}
+        onUpdatePrefs={updatePrefs} onResetAll={resetAllData}
+        onOpenStatsPortability={() => openStats('archive')}
+      />}
+      <ShortcutModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       <PwaUpdateToast suppress={activeRun} />
-
-      <MotionModePill
-        mode={state.prefs.reducedMotion}
-        reducedMotionActive={reducedMotionActive}
-        hidden={activeRun || zen}
-        onToggle={() =>
-          updatePrefs({ reducedMotion: reducedMotionActive ? 'off' : 'on' })
-        }
-      />
     </div>
   );
 }
@@ -323,7 +312,9 @@ function StudioShell() {
 export function App() {
   return (
     <ArithmaStoreProvider>
-      <StudioShell />
+      <CloudSyncProvider>
+        <StudioShell />
+      </CloudSyncProvider>
     </ArithmaStoreProvider>
   );
 }

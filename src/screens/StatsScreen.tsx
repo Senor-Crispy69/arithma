@@ -1,29 +1,24 @@
-import { useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { SessionArchive } from '../components/SessionArchive';
+import { LevelProgress } from '../components/LevelProgress';
+import { RunChart } from '../components/RunChart';
+import { WeaknessFinder } from '../components/WeaknessFinder';
 import { CalendarHeatmap } from '../components/CalendarHeatmap';
 import { MasteryRing } from '../components/MasteryRing';
 import { ScoreProgressionChart } from '../components/ScoreProgressionChart';
 import { AMC_TOPICS } from '../engine/amc';
 import { CARRY_RUNGS, resolveCarryStage } from '../engine/carry';
-import {
-  MAX_BACKUP_BYTES,
-  parseAndValidateBackupJson,
-  serializeBackupJson,
-  serializeRunsCsv,
-  type BackupImportSummary,
-  type ArithmaBackupPayload,
-} from '../engine/export';
 import { FACTORING_TOPICS } from '../engine/factoring';
 import { computeMasteryPercent, mapSlowestOperationToPractice } from '../engine/mastery';
 import { computeStreaks, getConfigFingerprint, toLocalDateKey } from '../engine/scoring';
-import { DEFAULT_SPRINT_CONFIG } from '../engine/sprint';
+import type { DrillTarget } from '../engine/weakness';
+import { DEFAULT_SPRINT_CONFIG, SPRINT_PRESETS } from '../engine/sprint';
 import { TRICKS_BY_FAMILY, TRICK_FAMILIES } from '../engine/tricks';
 import type {
   Operation,
   PracticeSetup,
-  SprintDurationSeconds,
 } from '../engine/types';
 import { useArithmaStore } from '../state/store';
-import type { PersistedState } from '../state/storage';
 
 const MASTERED_THRESHOLD = 80;
 
@@ -34,51 +29,40 @@ const OP_LABELS: Record<Operation, { name: string; symbol: string }> = {
   div: { name: 'Division', symbol: '÷' },
 };
 
-function triggerDownload(filename: string, content: string, mimeType: string) {
-  const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+function jumpTo(id: string) {
+  const section = document.getElementById(id);
+  section?.focus({ preventScroll: true });
+  section?.scrollIntoView?.({ block: 'start' });
+}
+
+function formatTime(ms: number) {
+  const seconds = Math.round(ms / 1000);
+  const mins = Math.floor(seconds / 60);
+  return mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m`
+    : mins === 0 ? `${seconds}s` : `${mins}m ${seconds % 60}s`;
 }
 
 interface StatsScreenProps {
+  onDrill: (target: DrillTarget) => void;
   onGoSprint: () => void;
   onLaunchPractice: (setup: PracticeSetup, showMulSwitcher: boolean) => void;
 }
 
-export function StatsScreen({ onGoSprint, onLaunchPractice }: StatsScreenProps) {
-  const { state, restoreBackup, resetAllData } = useArithmaStore();
+export function StatsScreen({ onGoSprint, onLaunchPractice, onDrill }: StatsScreenProps) {
+  const { state, updatePrefs } = useArithmaStore();
+  const { studio } = state.prefs;
+  const [showCustomPBs, setShowCustomPBs] = useState(studio.expandPBs);
+  const [showTrickBreakdown, setShowTrickBreakdown] = useState(studio.expandMastery);
+  const [runId, setRunId] = useState('');
 
-  const [showCustomPBs, setShowCustomPBs] = useState(false);
-  const [showTrickBreakdown, setShowTrickBreakdown] = useState(false);
-  const [archiveFilter, setArchiveFilter] = useState<
-    'all' | 'sprint' | 'practice' | 'carry' | 'factoring' | 'amc'
-  >('all');
-  const [confirmReset, setConfirmReset] = useState(false);
-  const [importError, setImportError] = useState<string | null>(null);
-  const [pendingImport, setPendingImport] = useState<{
-    payload: ArithmaBackupPayload;
-    summary: BackupImportSummary;
-  } | null>(null);
-  const [importSuccessNotice, setImportSuccessNotice] = useState<string | null>(null);
-
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => setShowCustomPBs(studio.expandPBs), [studio.expandPBs]);
+  useEffect(() => setShowTrickBreakdown(studio.expandMastery), [studio.expandMastery]);
 
   const todayKey = toLocalDateKey(new Date());
   const streaks = useMemo(
     () => computeStreaks(state.activity, todayKey),
     [state.activity, todayKey],
   );
-
-  const totalSolved = useMemo(() => {
-    const runSum = state.runs.reduce((sum, r) => sum + r.solvedCount, 0);
-    return runSum;
-  }, [state.runs]);
 
   const cleanRate = useMemo(() => {
     const masteryRecords = Object.values(state.mastery);
@@ -88,19 +72,25 @@ export function StatsScreen({ onGoSprint, onLaunchPractice }: StatsScreenProps) 
     return Math.round((cleanAttempts / totalAttempts) * 100);
   }, [state.mastery]);
 
-  const standardFingerprints = useMemo(() => {
-    return ([30, 60, 120, 180, 300] as const satisfies readonly SprintDurationSeconds[]).map((dur) => {
-      const fp = getConfigFingerprint({ ...DEFAULT_SPRINT_CONFIG, durationSeconds: dur });
-      return { durationSeconds: dur, fingerprint: fp, pb: state.pbs[fp] ?? null };
-    });
+  const records = useMemo(() => {
+    const presets = ['gentle', 'standard', 'heavy'] as const;
+    const durations = [30, 60, 120, 180, 300] as const;
+    return presets.map(presetId => ({
+      presetId,
+      cells: durations.map(durationSeconds => {
+        const config = { ...DEFAULT_SPRINT_CONFIG, ...SPRINT_PRESETS[presetId], presetId, durationSeconds };
+        const fingerprint = getConfigFingerprint(config);
+        return { config, fingerprint, pb: state.pbs[fingerprint] };
+      }),
+    }));
   }, [state.pbs]);
 
   const customPBs = useMemo(() => {
-    const stdSet = new Set(standardFingerprints.map((s) => s.fingerprint));
+    const known = new Set(records.flatMap(row => row.cells.map(cell => cell.fingerprint)));
     return Object.values(state.pbs)
-      .filter((pb) => !stdSet.has(pb.fingerprint))
+      .filter(pb => !known.has(pb.fingerprint))
       .sort((a, b) => b.achievedAt.localeCompare(a.achievedAt));
-  }, [state.pbs, standardFingerprints]);
+  }, [state.pbs, records]);
 
   const opAverages = useMemo(() => {
     return (['add', 'sub', 'mul', 'div'] as const).map((op) => {
@@ -115,211 +105,107 @@ export function StatsScreen({ onGoSprint, onLaunchPractice }: StatsScreenProps) 
     ...opAverages.map((o) => o.avgMs ?? 0),
   );
 
-  const recentRuns = state.runs.slice(0, 25);
-
-  const handleExportCsv = () => {
-    const csv = serializeRunsCsv(state.runs);
-    triggerDownload(`arithma-runs-${todayKey}.csv`, csv, 'text/csv;charset=utf-8');
-  };
-
-  const handleExportJson = () => {
-    const json = serializeBackupJson(state);
-    triggerDownload(`arithma-backup-${todayKey}.json`, json, 'application/json');
-  };
-
-  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
-    setImportError(null);
-    setImportSuccessNotice(null);
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-
-    if (file.size > MAX_BACKUP_BYTES) {
-      setImportError('Backup file exceeds the 2 MB size limit.');
-      return;
+  const { totalSolved, totalPracticeMs, todayMs } = useMemo(() => {
+    let totalSolved = 0;
+    let totalPracticeMs = 0;
+    let todayMs = 0;
+    for (const run of state.runs) {
+      totalSolved += run.solvedCount;
+      totalPracticeMs += run.durationMs;
+      if (toLocalDateKey(new Date(run.startedAt)) === todayKey) todayMs += run.durationMs;
     }
-
-    const text = await file.text();
-    const res = parseAndValidateBackupJson(text, file.size);
-    if (!res.ok) {
-      setImportError(res.error);
-      setPendingImport(null);
-      return;
-    }
-    setPendingImport({ payload: res.payload, summary: res.summary });
-  };
-
-  const confirmRestore = () => {
-    if (!pendingImport) return;
-    const p = pendingImport.payload;
-    const restored: PersistedState = {
-      meta: p.meta,
-      prefs: {
-        ...state.prefs,
-        sound: p.prefs.sound,
-        reducedMotion: p.prefs.reducedMotion,
-        keypad: p.prefs.keypad,
-        lastSprintConfig: p.prefs.lastSprintConfig,
-        lastPracticeSetup: p.prefs.lastPracticeSetup,
-        lastFactoringSetup:
-          p.prefs.lastFactoringSetup ?? state.prefs.lastFactoringSetup,
-        lastAmcSetup: p.prefs.lastAmcSetup ?? state.prefs.lastAmcSetup,
-        lastCarrySetup: p.prefs.lastCarrySetup ?? state.prefs.lastCarrySetup,
-        themeId: p.prefs.themeId as PersistedState['prefs']['themeId'],
-      },
-      runs: p.runs,
-      pbs: p.pbs,
-      opStats: p.opStats,
-      mastery: p.mastery,
-      factoringMastery: p.factoringMastery,
-      amcMastery: p.amcMastery,
-      carryMastery: p.carryMastery,
-      activity: p.activity,
-    };
-    restoreBackup(restored);
-    setImportSuccessNotice(
-      `Restored ${pendingImport.summary.runsCount} runs, ${pendingImport.summary.pbsCount} PBs, and ${pendingImport.summary.practicedTricksCount} practiced tricks.`,
-    );
-    setPendingImport(null);
-  };
-
-  const sprintRuns = state.runs.filter((r) => r.mode === 'sprint');
-  const totalPracticeMs = state.runs.reduce((sum, r) => sum + r.durationMs, 0);
-  const practicedLabel = (() => {
-    const mins = Math.round(totalPracticeMs / 60_000);
-    if (mins < 60) return `${mins}m`;
-    return `${Math.floor(mins / 60)}h ${mins % 60}m`;
-  })();
+    return { totalSolved, totalPracticeMs, todayMs };
+  }, [state.runs, todayKey]);
   const masteredCount = Object.values(state.mastery).filter(
     (m) => computeMasteryPercent(m) >= MASTERED_THRESHOLD,
   ).length;
   const masteryRingLen = 2 * Math.PI * 40;
-  const archiveRuns = recentRuns.filter((r) => archiveFilter === 'all' || r.mode === archiveFilter);
-  const marqueeItems = [
-    `${sprintRuns.length} SPRINTS`,
-    `${totalSolved} SOLVED`,
-    `${streaks.longestStreak}D PEAK STREAK`,
-    `${masteredCount}/42 TRICKS`,
-    `${practicedLabel.toUpperCase()} PRACTICED`,
-  ];
   const btn =
-    'inline-flex items-center gap-1.5 rounded-lg border border-border bg-bg px-3 py-1.5 text-xs font-medium text-muted transition-colors hover:border-accent hover:text-text';
+    'inline-flex items-center gap-1.5 rounded-lg border border-border bg-bg px-3 py-1.5 text-xs font-medium text-muted hover:border-accent hover:text-text';
 
   return (
     <section aria-label="Statistics Dashboard" className="w-full overflow-x-clip">
-      <div className="mx-auto w-full max-w-5xl space-y-7 px-4 py-6 sm:px-6">
-        <SectionRule index="01" title="Telemetry & Progression" note="Local-only · stored in this browser" />
-
-        <div className="lp-rise flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-          <div className="space-y-0.5">
-            <h1 className="text-3xl font-semibold tracking-tight text-text sm:text-5xl">Performance</h1>
-            <p className="text-2xl font-medium tracking-tight text-muted sm:text-4xl">&amp; Progression Hub.</p>
+      <div className="stage-px w-full space-y-5 pb-16 pt-6 sm:space-y-7">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-3xl font-semibold tracking-tight">Statistics</h1>
+            <p className="mt-1 text-xs text-muted">
+              {state.runs.length} saved {state.runs.length === 1 ? 'run' : 'runs'} · {cleanRate !== null ? `${cleanRate}% clean practice solves` : 'Local profile'}
+            </p>
           </div>
-          <span className="font-mono text-[11px] uppercase tracking-[0.16em] text-muted">
-            {state.runs.length} runs logged
-          </span>
+          <nav aria-label="Statistics sections" className="flex flex-wrap gap-1 sm:gap-2">
+            <button type="button" className={btn} onClick={() => jumpTo('weakness-finder')}>Weaknesses</button>
+            <button type="button" className={btn} onClick={() => jumpTo('run-analysis')}>Analysis</button>
+            <button type="button" className={btn} onClick={() => jumpTo('archive')}>History<span className="hidden sm:inline"> &amp; backups</span></button>
+          </nav>
         </div>
 
-        {/* Profile + KPI card */}
-        <div className="lp-rise rounded-xl border border-border bg-surface p-5 sm:p-6" style={{ '--delay': '0.08s' } as CSSProperties}>
-          <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-center">
-            <div className="flex items-center gap-4">
-              <div className="flex h-12 w-12 items-center justify-center rounded-full border border-border bg-surface-2 font-mono text-lg font-semibold text-accent">
-                L
-              </div>
-              <div>
-                <div className="text-lg font-semibold tracking-tight text-text">Local Player</div>
-                <p className="mt-0.5 text-xs text-muted">
-                  Practice clean rate {cleanRate !== null ? `${cleanRate}%` : '—'} · Export a backup below
-                </p>
-              </div>
+        <div className="grid gap-3 lg:grid-cols-[1.6fr_1fr]">
+          <dl className="grid grid-cols-2 items-center gap-4 rounded-xl border border-border bg-surface p-4 sm:grid-cols-4 sm:p-5">
+            <div>
+              <dt className="text-xs text-muted">Problems solved</dt>
+              <dd data-testid="kpi-total-solved" className="mt-1 font-mono text-xl font-semibold tabular-nums text-accent">{totalSolved}</dd>
             </div>
-            <div className="grid grid-cols-2 gap-4 border-t border-border pt-4 sm:grid-cols-4 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
-              <div>
-                <div className="flex items-center gap-1 text-[10px] uppercase tracking-wider text-muted">
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-accent" aria-hidden="true">
-                    <path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z" />
-                  </svg>
-                  <span>Daily Streak</span>
-                </div>
-                <div className="mt-1 font-mono text-xl font-bold text-text">
-                  <span data-testid="kpi-current-streak">{streaks.currentStreak}</span>
-                  <span className="ml-1 text-xs font-normal text-muted">/ best {streaks.longestStreak}</span>
-                </div>
-              </div>
-              <div>
-                <div className="text-[10px] uppercase tracking-wider text-muted">Sprints</div>
-                <div className="mt-1 font-mono text-xl font-bold text-text">{sprintRuns.length}</div>
-              </div>
-              <div>
-                <div className="text-[10px] uppercase tracking-wider text-muted">Problems Solved</div>
-                <div data-testid="kpi-total-solved" className="mt-1 font-mono text-xl font-bold text-accent">
-                  {totalSolved}
-                </div>
-              </div>
-              <div>
-                <div className="text-[10px] uppercase tracking-wider text-muted">Time Practiced</div>
-                <div className="mt-1 font-mono text-xl font-bold text-text">{practicedLabel}</div>
-              </div>
+            <div>
+              <dt className="text-xs text-muted">Daily streak</dt>
+              <dd className="mt-1 font-mono text-xl font-semibold tabular-nums">
+                <span data-testid="kpi-current-streak">{streaks.currentStreak}</span>
+                <span className="ml-1 text-[11px] font-normal text-muted">/ best {streaks.longestStreak}</span>
+              </dd>
             </div>
-          </div>
+            <div>
+              <dt className="text-xs text-muted">Today</dt>
+              <dd className="mt-1 font-mono text-xl font-semibold tabular-nums">{formatTime(todayMs)}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-muted">Total time</dt>
+              <dd className="mt-1 font-mono text-xl font-semibold tabular-nums">{formatTime(totalPracticeMs)}</dd>
+            </div>
+          </dl>
+          <LevelProgress />
         </div>
 
-        <SectionRule index="02" title="Personal Bests Matrix" note="30s — 300s" />
+        <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]">
+          <WeaknessFinder onDrill={onDrill} />
+          <RunChart runs={state.runs} studio={studio} runId={runId} onSelect={setRunId} />
+        </div>
 
-        <div className="rounded-xl border border-border bg-surface p-4 sm:p-5">
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">Personal Bests Matrix</h2>
-            <span className="font-mono text-[11px] text-muted">All-4-Ops · Standard Ranges</span>
+        <SectionRule index="01" title="Personal bests" note="Sprint · All four operations" />
+        <div className="rounded-xl border border-border bg-surface p-3 sm:p-5">
+          <div className="mb-4 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+            <h2 className="text-lg font-semibold tracking-tight">Personal bests matrix</h2>
+            <span className="text-xs text-muted">Select a cell to set up that sprint</span>
           </div>
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
-            {standardFingerprints.map(({ durationSeconds, pb }, i) => {
-              const featured = durationSeconds === 120;
-              return (
-                <div
-                  key={durationSeconds}
-                  data-testid={`pb-spotlight-${durationSeconds}`}
-                  className={`lp-rise flex flex-col justify-between rounded-lg border p-3.5 text-center transition-transform hover:-translate-y-0.5 ${
-                    featured ? 'border-accent/50 bg-surface-2' : 'border-border bg-bg'
-                  }`}
-                  style={{ '--delay': `${0.1 + i * 0.06}s` } as CSSProperties}
-                >
-                  <div className="flex items-center justify-center gap-1.5 font-mono text-[11px] text-muted">
-                    <span>{durationSeconds}s</span>
-                    {featured && (
-                      <span className="rounded bg-accent/15 px-1 py-0.5 text-[9px] font-medium text-accent">Default</span>
-                    )}
-                  </div>
-                  <div className="my-2 font-mono text-3xl font-bold tracking-tight text-text">
-                    {pb ? pb.solvedCount : '—'}
-                  </div>
-                  <div className="space-y-0.5 font-mono text-[10px] text-muted">
-                    {pb ? (
-                      <>
-                        <div>
-                          {(pb.avgTimeMs / 1000).toFixed(2)}s / prob · {pb.ppm} PPM
-                        </div>
-                        <div className="opacity-75">
-                          {new Date(pb.achievedAt).toLocaleDateString(undefined, {
-                            month: 'short',
-                            day: 'numeric',
-                            year: 'numeric',
-                          })}
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <div>No runs</div>
-                        <button type="button" onClick={onGoSprint} className="text-accent hover:underline">
-                          Run one →
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+          <table className="w-full table-fixed text-center text-xs tabular-nums">
+            <thead className="font-mono text-[11px] text-muted sm:text-xs">
+              <tr>
+                <th className="w-[23%] text-left font-normal sm:w-1/6">Preset</th>
+                {records[0]?.cells.map(({ config }) => (
+                  <th key={config.durationSeconds} className="pb-1 font-normal">{config.durationSeconds}s</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {records.map(({ presetId, cells }) => (
+                <tr key={presetId}>
+                  <th scope="row" className="text-left text-[11px] font-medium capitalize sm:text-sm">{presetId}</th>
+                  {cells.map(({ config, fingerprint, pb }) => (
+                    <td key={fingerprint} className="p-0.5">
+                      <button type="button"
+                        data-testid={presetId === 'standard' ? `pb-spotlight-${config.durationSeconds}` : undefined}
+                        aria-label={`${presetId} ${config.durationSeconds}s, ${pb ? `${pb.solvedCount} solved, ${pb.ppm} PPM` : 'no runs'}`}
+                        onClick={() => { updatePrefs({ lastSprintConfig: config }); onGoSprint(); }}
+                        title={pb ? `${pb.ppm} PPM · ${(pb.avgTimeMs / 1000).toFixed(2)}s avg · ${new Date(pb.achievedAt).toLocaleDateString()}` : 'No runs'}
+                        className={`min-h-11 w-full rounded-md border border-transparent font-mono text-sm hover:border-accent sm:min-h-16 sm:text-lg ${pb ? 'bg-surface-2 font-semibold text-accent' : 'bg-bg text-muted'}`}>
+                        {pb ? pb.solvedCount : '—'}
+                        {pb && <span className="hidden text-[11px] font-normal text-muted sm:block">{pb.ppm} PPM</span>}
+                      </button>
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
 
           {customPBs.length > 0 && (
             <button
@@ -356,29 +242,15 @@ export function StatsScreen({ onGoSprint, onLaunchPractice }: StatsScreenProps) 
           )}
         </div>
 
-        {/* Full-bleed ticker */}
-        <div className="relative left-1/2 w-screen -translate-x-1/2">
-          <div aria-hidden="true" className="stats-marquee-mask select-none overflow-hidden border-y border-border bg-surface/40 py-2.5">
-            <div className="lp-marquee font-mono text-xs text-muted" style={{ '--dur': '40s' } as CSSProperties}>
-              {[0, 1, 2, 3].flatMap((rep) =>
-                marqueeItems.map((item) => (
-                  <span key={`${rep}-${item}`} className="flex shrink-0 items-center">
-                    <span>{item}</span>
-                    <span className="mx-4 opacity-40">/</span>
-                  </span>
-                )),
-              )}
-            </div>
-          </div>
-        </div>
+        {studio.showTrends && <>
+          <SectionRule index="02" title="Sprint trends" note="Rolling 10-run average" />
+          <ScoreProgressionChart runs={state.runs} limit={studio.graphPoints} />
+        </>}
 
-        <SectionRule index="03" title="Progression Curve" note="Rolling 10-Run Average" />
-        <ScoreProgressionChart runs={state.runs} />
+        <SectionRule index={studio.showTrends ? '03' : '02'} title="Activity" note="52 weeks" />
+        <CalendarHeatmap activity={state.activity} weekStartsMonday={studio.weekStartsMonday} />
 
-        <SectionRule index="04" title="Consistency Cadence" note="52 Weeks" />
-        <CalendarHeatmap activity={state.activity} />
-
-        <SectionRule index="05" title="Operation Breakdown & Mastery" note="Weighted Telemetry" />
+        <SectionRule index={studio.showTrends ? '04' : '03'} title="Operations & mastery" note="Weighted Telemetry" />
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
           <div className="rounded-xl border border-border bg-surface p-4 sm:p-5 lg:col-span-2">
@@ -402,7 +274,7 @@ export function StatsScreen({ onGoSprint, onLaunchPractice }: StatsScreenProps) 
                       <span className="flex items-center gap-3 font-mono text-xs text-muted">
                         <span>
                           <strong className="text-text">{avgMs !== null ? `${(avgMs / 1000).toFixed(2)}s` : '—'}</strong>
-                          <span className="ml-2 text-[11px] opacity-75">({solved} solved)</span>
+                          <span className="ml-2 text-[11px]">({solved} solved)</span>
                         </span>
                         <button
                           type="button"
@@ -416,7 +288,7 @@ export function StatsScreen({ onGoSprint, onLaunchPractice }: StatsScreenProps) 
                               mapping.showMulFamilySwitcher,
                             )
                           }
-                          className="rounded-md border border-border px-2 py-0.5 font-sans text-[11px] text-muted transition-colors hover:border-accent hover:text-text"
+                          className="rounded-md border border-border px-2 py-0.5 font-sans text-[11px] text-muted hover:border-accent hover:text-text"
                         >
                           Drill →
                         </button>
@@ -621,202 +493,12 @@ export function StatsScreen({ onGoSprint, onLaunchPractice }: StatsScreenProps) 
           </div>
         </div>
 
-        <SectionRule index="06" title="Session Archive" note={`${state.runs.length} entries`} />
+        <SectionRule index={studio.showTrends ? '05' : '04'} title="Session archive" note={`${state.runs.length} ${state.runs.length === 1 ? 'entry' : 'entries'}`} />
 
-        <div className="rounded-xl border border-border bg-surface">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
-            <div className="flex max-w-full flex-wrap items-center gap-3">
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">
-                Recent Runs ({archiveRuns.length})
-              </h2>
-              <div
-                role="group"
-                aria-label="Filter runs"
-                className="flex max-w-full flex-wrap items-center gap-1 rounded-lg border border-border bg-bg p-0.5"
-              >
-                {(
-                  [
-                    ['all', 'All Runs'],
-                    ['sprint', 'Sprints'],
-                    ['practice', 'Practice'],
-                    ['carry', 'Carry'],
-                    ['factoring', 'Factoring'],
-                    ['amc', 'AMC'],
-                  ] as const
-                ).map(([id, label]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    aria-pressed={archiveFilter === id}
-                    onClick={() => setArchiveFilter(id)}
-                    className={`whitespace-nowrap rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                      archiveFilter === id ? 'bg-surface-2 text-text' : 'text-muted hover:text-text'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button type="button" onClick={handleExportCsv} className={btn}>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M12 15V3" />
-                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                  <path d="m7 10 5 5 5-5" />
-                </svg>
-                Export CSV
-              </button>
-              <button type="button" onClick={handleExportJson} className={btn}>
-                Export JSON
-              </button>
-              <input
-                ref={fileInputRef}
-                data-testid="import-json-input"
-                type="file"
-                accept="application/json,.json"
-                onChange={handleFileChange}
-                className="sr-only"
-                aria-label="Import JSON backup file"
-              />
-              <button type="button" onClick={() => fileInputRef.current?.click()} className={btn}>
-                Import JSON
-              </button>
-              {!confirmReset ? (
-                <button
-                  type="button"
-                  onClick={() => setConfirmReset(true)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-bg px-3 py-1.5 text-xs font-medium text-muted transition-colors hover:border-danger hover:text-danger"
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="M3 6h18" />
-                    <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
-                    <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
-                  </svg>
-                  Reset Data
-                </button>
-              ) : (
-                <span className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      resetAllData();
-                      setConfirmReset(false);
-                      setImportSuccessNotice(null);
-                    }}
-                    className="rounded-lg bg-danger px-3 py-1.5 text-xs font-semibold text-bg"
-                  >
-                    Click again to permanently clear local history
-                  </button>
-                  <button type="button" onClick={() => setConfirmReset(false)} className={btn}>
-                    Cancel
-                  </button>
-                </span>
-              )}
-            </div>
-          </div>
-
-          {(importError || importSuccessNotice || pendingImport) && (
-            <div className="border-b border-border px-4 py-3">
-              {importError && (
-                <p role="alert" className="text-xs font-medium text-danger">
-                  {importError}
-                </p>
-              )}
-              {importSuccessNotice && (
-                <p role="status" className="text-xs font-medium text-success">
-                  {importSuccessNotice}
-                </p>
-              )}
-              {pendingImport && (
-                <div
-                  data-testid="import-confirm-card"
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-accent bg-surface-2 p-3 text-xs"
-                >
-                  <div>
-                    <strong className="text-text">Ready to restore backup:</strong>{' '}
-                    <span className="font-mono text-accent">
-                      {pendingImport.summary.runsCount} runs, {pendingImport.summary.pbsCount} PBs,{' '}
-                      {pendingImport.summary.practicedTricksCount} tricks
-                    </span>
-                    <span className="ml-1 text-muted">— replaces current local state.</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button type="button" onClick={confirmRestore} className="rounded bg-accent px-3 py-1 font-semibold text-accent-fg">
-                      Confirm Restore
-                    </button>
-                    <button type="button" onClick={() => setPendingImport(null)} className="rounded border border-border bg-surface px-2.5 py-1 text-text">
-                      Cancel
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {archiveRuns.length === 0 ? (
-            <p className="px-4 py-6 text-center text-xs text-muted">No completed runs recorded yet.</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table data-testid="recent-runs-table" className="w-full text-left text-xs">
-                <thead className="border-b border-border bg-bg/60 text-[11px] uppercase tracking-wider text-muted">
-                  <tr>
-                    <th className="px-4 py-2.5 font-medium">Date</th>
-                    <th className="px-4 py-2.5 font-medium">Type</th>
-                    <th className="px-4 py-2.5 font-medium">Config / Scope</th>
-                    <th className="px-4 py-2.5 font-medium">Duration</th>
-                    <th className="px-4 py-2.5 font-medium">Score</th>
-                    <th className="px-4 py-2.5 font-medium">Avg Solve</th>
-                    <th className="px-4 py-2.5 font-medium">Bottleneck</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border font-mono">
-                  {archiveRuns.map((run) => (
-                    <tr key={run.id} className="transition-colors hover:bg-surface-2/40">
-                      <td className="whitespace-nowrap px-4 py-2.5 text-muted">
-                        {new Date(run.startedAt).toLocaleString(undefined, {
-                          month: 'short',
-                          day: 'numeric',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-2.5 font-sans">
-                        <span className="rounded bg-accent/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-accent">
-                          {run.mode === 'sprint'
-                            ? 'Sprint'
-                            : run.mode === 'practice'
-                              ? 'Practice'
-                              : run.mode === 'carry'
-                                ? 'Carry'
-                                : run.mode === 'factoring'
-                                  ? 'Factoring'
-                                  : 'AMC'}
-                        </span>
-                        {run.isPB && (
-                          <span className="ml-1.5 rounded bg-accent px-1.5 py-0.5 font-mono text-[10px] font-bold text-accent-fg">
-                            PB
-                          </span>
-                        )}
-                      </td>
-                      <td className="max-w-[16rem] truncate px-4 py-2.5 font-sans text-text" title={run.configLabel}>
-                        {run.configLabel}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-2.5 text-muted">{Math.round(run.durationMs / 1000)}s</td>
-                      <td className="whitespace-nowrap px-4 py-2.5 font-semibold text-text">{run.solvedCount}</td>
-                      <td className="whitespace-nowrap px-4 py-2.5 text-muted">
-                        {run.avgMs > 0 ? `${(run.avgMs / 1000).toFixed(2)}s` : '—'}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-2.5 text-muted">
-                        {run.slowestOp ? `${OP_LABELS[run.slowestOp].symbol} ${OP_LABELS[run.slowestOp].name.slice(0, 3)}` : '—'}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
+        <SessionArchive onAnalyze={id => {
+          setRunId(id);
+          if (id) jumpTo('run-analysis');
+        }} />
       </div>
     </section>
   );

@@ -1,14 +1,14 @@
-import { useEffect, useState } from 'react';
-import {
-  THEMES,
-  type ThemeId,
-} from '../themes/themes';
-import type {
-  KeypadMode,
-  ReducedMotionMode,
-  SoundMode,
-  UserPrefs,
-} from '../state/storage';
+import { useLayoutEffect, useRef, useState } from 'react';
+import '@fontsource-variable/manrope';
+import '@fontsource-variable/roboto-mono';
+import '../themes/studio.css';
+import '../themes/settings.css';
+import { SECTIONS, STUDIO_GROUPS, type Control, type SettingsSection, type StudioSettings } from '../engine/settings';
+import { useCloudSync } from '../state/cloudSync';
+import type { UserPrefs } from '../state/storage';
+import { soundEngine } from '../utils/sound';
+import { ProtocolSettings } from './ProtocolSettings';
+import { ThemeLibrary } from './ThemeLibrary';
 
 interface SettingsSheetProps {
   open: boolean;
@@ -18,216 +18,297 @@ interface SettingsSheetProps {
   onUpdatePrefs: (patch: Partial<UserPrefs>) => void;
   onResetAll: () => void;
   onOpenStatsPortability?: () => void;
+  initialSection?: SettingsSection;
+  initialQuery?: string;
 }
 
-export function SettingsSheet({
-  open,
-  onClose,
-  prefs,
-  soundUnavailable,
-  onUpdatePrefs,
-  onResetAll,
-  onOpenStatsPortability,
+interface ControlProps {
+  spec: Control;
+  value: boolean | number | string;
+  change: (value: Control['initial']) => void;
+}
+
+function Setting({ spec, value, change }: ControlProps) {
+  const label = spec.label;
+  return (
+    <label className="setting-row">
+      <span>{label}{spec.help && <small>{spec.help}</small>}</span>
+      {spec.kind === 'flag' && (
+        <input type="checkbox" role="switch" aria-label={label} checked={!!value}
+          onChange={e => change(e.target.checked)} />
+      )}
+      {spec.kind === 'pick' && (
+        <select aria-label={label} value={String(value)} onChange={e => change(spec.choices[e.target.selectedIndex]!)}>
+          {spec.choices.map(choice => (
+            <option key={choice} value={choice}>
+              {choice === 'tab-enter' ? 'Tab + Enter' : choice === 'escape' ? 'Esc' : choice}
+            </option>
+          ))}
+        </select>
+      )}
+      {spec.kind === 'range' && (
+        <span className="setting-range">
+          <input type="range" aria-label={label} min={spec.min} max={spec.max} step={spec.step}
+            value={Number(value)} onChange={e => change(e.target.valueAsNumber)} />
+          <span>{value}{spec.unit}</span>
+        </span>
+      )}
+    </label>
+  );
+}
+
+const descriptions = {
+  Behavior: 'Set the rules for each run.',
+  Input: 'Fine-tune the answer field and touch keypad.',
+  Appearance: 'Fonts are stored offline with the app.',
+  HUD: 'Choose what stays on screen during a run.',
+  Stats: 'Set the default view for charts, history and personal records.',
+  Data: 'Your runs and preferences stay in this browser.',
+  Audio: 'Sound cues are synthesized locally.',
+};
+
+function SettingsDialog({
+  prefs, onClose, soundUnavailable, onUpdatePrefs: update, onResetAll, onOpenStatsPortability,
+  initialSection = 'Behavior', initialQuery = '',
 }: SettingsSheetProps) {
+  const cloud = useCloudSync();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const [selected, setSelected] = useState(initialSection);
+  const [search, setSearch] = useState(initialQuery);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [unavailable, setUnavailable] = useState(soundUnavailable);
+  const q = search.trim().toLowerCase();
+  const themeMode = selected === 'Themes';
+  const globalSearch = q !== '' && !themeMode;
 
-  useEffect(() => {
-    if (!open) setConfirmReset(false);
-  }, [open]);
+  useLayoutEffect(() => {
+    const el = dialog.current!;
+    if (typeof el.showModal === 'function') el.showModal();
+    else el.open = true;
+    return () => el.close?.();
+  }, []);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  useLayoutEffect(() => {
+    if (panel.current) panel.current.scrollTop = 0;
+    setConfirmReset(false);
+  }, [q, selected]);
 
-  if (!open) return null;
+  function previewSound() {
+    const mode = prefs.sound === 'off' ? 'subtle' : prefs.sound;
+    soundEngine.playKey(mode);
+    soundEngine.playFinish(mode, false);
+    setUnavailable(soundEngine.isUnavailable());
+  }
+
+  function changeControl(key: string, value: Control['initial']) {
+    const studio: StudioSettings = { ...prefs.studio, [key]: value };
+    if (key === 'autoRestartMistake' && value) studio.suddenDeath = false;
+    if (key === 'suddenDeath' && value) studio.autoRestartMistake = false;
+    update({ studio });
+  }
+
+  function controls(section: keyof typeof STUDIO_GROUPS) {
+    const match = (text: string) => `${section} ${text}`.toLowerCase().includes(q);
+    const fields = Object.entries(STUDIO_GROUPS[section]).map(([key, spec]) => {
+      if (!match(`${spec.label} ${spec.help} ${spec.kind === 'pick' ? spec.choices.join(' ') : ''}`)) return null;
+      const value = prefs.studio[key as keyof typeof prefs.studio];
+      if (typeof value === 'object') return null;
+      return <Setting key={key} spec={spec} value={value} change={next => changeControl(key, next)} />;
+    });
+    const audio = section === 'Audio' && match('sound level volume preview');
+    const motion = section === 'Appearance' && match('reduced motion animations');
+    const keypad = section === 'Input' && match('touch keypad');
+    const data = section === 'Data' && match('JSON CSV export backup import restore reset local storage cloud sync');
+    if (!fields.some(Boolean) && !audio && !motion && !keypad && !data) return null;
+    return (
+      <section key={section} className="settings-group">
+        <h3>{section === 'HUD' ? 'Live HUD' : section === 'Data' ? 'Data & sync' : section}</h3>
+        <p>{descriptions[section]}</p>
+        {audio && (
+          <>
+            <label className="setting-row">
+              <span>Sound level</span>
+              <select value={prefs.sound} disabled={unavailable} onChange={e => {
+                const sound = e.target.value as UserPrefs['sound'];
+                soundEngine.playKey(sound);
+                setUnavailable(soundEngine.isUnavailable());
+                update({ sound: soundEngine.isUnavailable() ? 'off' : sound });
+              }}>
+                <option value="off">Off</option><option value="subtle">Subtle</option><option value="on">On</option>
+              </select>
+            </label>
+            <div className="settings-actions">
+              <button type="button" disabled={unavailable} onClick={previewSound}>Preview sound</button>
+              {unavailable && <p role="alert">Audio is unavailable in this browser.</p>}
+            </div>
+          </>
+        )}
+        {motion && (
+          <label className="setting-row">
+            <span>Reduced motion</span>
+            <select value={prefs.reducedMotion} onChange={e => update({ reducedMotion: e.target.value as UserPrefs['reducedMotion'] })}>
+              <option value="auto">Follow device</option><option value="on">On</option><option value="off">Off</option>
+            </select>
+          </label>
+        )}
+        {keypad && (
+          <label className="setting-row">
+            <span>Touch keypad</span>
+            <select value={prefs.keypad} onChange={e => update({ keypad: e.target.value as UserPrefs['keypad'] })}>
+              <option value="auto">Auto</option><option value="always">Always</option><option value="never">Never</option>
+            </select>
+          </label>
+        )}
+        {fields}
+        {data && (
+          <div className="settings-data">
+            <h4>Cloud sync</h4>
+            {!cloud.isConfigured && (
+              <p>Local profile · Sync is unavailable in this build. Download a JSON backup to move your history to another device.</p>
+            )}
+            {cloud.isConfigured && !cloud.user && (
+              <>
+                <p>
+                  Sign in to sync your runs, mastery, and settings across devices and join global leaderboards.
+                  Keystroke replays stay private to your account.
+                </p>
+                <div className="settings-actions">
+                  <button
+                    type="button"
+                    className="settings-primary"
+                    disabled={!cloud.online || cloud.authLoading}
+                    onClick={() => void cloud.signIn('google')}
+                  >
+                    Continue with Google
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!cloud.online || cloud.authLoading}
+                    onClick={() => void cloud.signIn('github')}
+                  >
+                    Continue with GitHub
+                  </button>
+                </div>
+                {cloud.authError && <p role="alert" className="text-danger">{cloud.authError}</p>}
+              </>
+            )}
+            {cloud.isConfigured && cloud.user && (
+              <>
+                <p>
+                  Signed in as <strong>{cloud.profile?.handle ? `@${cloud.profile.handle}` : cloud.user.email ?? 'Arithma player'}</strong> ·{' '}
+                  {cloud.syncStatus === 'syncing'
+                    ? 'Syncing…'
+                    : cloud.syncStatus === 'offline-queued'
+                      ? `Offline · ${cloud.queuedCount} queued`
+                      : cloud.syncStatus === 'offline-local'
+                        ? 'Offline'
+                        : cloud.syncStatus === 'error'
+                          ? `Sync error${cloud.syncError ? `: ${cloud.syncError}` : ''}`
+                          : 'Synced'}
+                  {cloud.lastSyncedAt && cloud.syncStatus === 'synced'
+                    ? ` (${new Date(cloud.lastSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`
+                    : ''}
+                </p>
+                <div className="settings-actions">
+                  <button
+                    type="button"
+                    disabled={!cloud.online || cloud.syncStatus === 'syncing'}
+                    onClick={() => void cloud.syncNow()}
+                  >
+                    Sync now
+                  </button>
+                  <button type="button" onClick={() => void cloud.signOut()}>
+                    Sign out
+                  </button>
+                </div>
+              </>
+            )}
+            <div className="settings-actions">
+              {onOpenStatsPortability && (
+                <button type="button" onClick={() => { onClose(); onOpenStatsPortability(); }}>
+                  Export JSON / CSV or import backup ↗
+                </button>
+              )}
+              <a href="#/privacy" onClick={onClose} className="text-xs font-medium text-accent underline underline-offset-2">
+                Privacy policy
+              </a>
+            </div>
+            <h4>Reset local data</h4>
+            <p>This clears your saved runs, records, settings and progress on this device.</p>
+            <div className="settings-actions">
+              {confirmReset ? (
+                <>
+                  <button type="button" className="text-danger" onClick={() => { onResetAll(); setConfirmReset(false); }}>
+                    Click again to permanently clear history
+                  </button>
+                  <button type="button" onClick={() => setConfirmReset(false)}>Cancel</button>
+                </>
+              ) : (
+                <button type="button" className="text-danger" onClick={() => setConfirmReset(true)}>Reset Local Data</button>
+              )}
+            </div>
+          </div>
+        )}
+      </section>
+    );
+  }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-bg/80 p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="settings-title"
+    <dialog
+      ref={dialog} className="settings-dialog" aria-labelledby="settings-title"
+      onCancel={e => { e.preventDefault(); onClose(); }}
+      onKeyDown={e => {
+        e.stopPropagation();
+        if (e.key === 'Escape') { e.preventDefault(); onClose(); }
+      }}
+      onClick={e => { if (e.target === dialog.current) onClose(); }}
     >
-      <div className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-lg border border-border bg-surface p-5 shadow-lg">
-        <div className="flex items-center justify-between border-b border-border pb-3">
-          <h2 id="settings-title" className="text-base font-semibold text-text">
-            Studio Settings
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded border border-border bg-surface-2 px-2.5 py-1 text-xs font-medium text-text hover:border-accent"
-          >
-            Close (Esc)
+      <div className="settings-frame">
+        <div className="settings-heading">
+          <h2 id="settings-title">Studio settings</h2>
+          <label className="settings-search">
+            <svg viewBox="0 0 24 24" width="17" height="17" stroke="currentColor" strokeWidth="2" fill="none" aria-hidden="true">
+              <circle cx="10" cy="10" r="6.5" /><path d="m15 15 6 6" />
+            </svg>
+            <input type="search" aria-label={themeMode ? 'Search themes' : 'Search settings'}
+              value={search} onChange={e => setSearch(e.target.value)}
+              placeholder={themeMode ? 'Search themes' : 'Search all settings'} />
+          </label>
+          <button type="button" onClick={onClose} aria-label="Close settings" title="Close (Esc)">
+            <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" strokeWidth="1.8" fill="none" aria-hidden="true">
+              <path d="m6 6 12 12M6 18 18 6" />
+            </svg>
           </button>
         </div>
 
-        <div className="mt-4 space-y-5">
-          <section>
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">
-              Theme (3 Light • 3 Dark)
-            </h3>
-            <div className="mt-2 grid grid-cols-2 gap-2">
-              {THEMES.map((theme) => {
-                const selected = prefs.themeId === theme.id;
-                return (
-                  <button
-                    key={theme.id}
-                    type="button"
-                    onClick={() => onUpdatePrefs({ themeId: theme.id as ThemeId })}
-                    aria-pressed={selected}
-                    className={`flex items-center justify-between rounded-md border px-3 py-2 text-left text-xs ${
-                      selected
-                        ? 'border-accent bg-surface-2 font-semibold text-text'
-                        : 'border-border bg-bg text-muted hover:text-text'
-                    }`}
-                  >
-                    <span>
-                      <span className="block text-text">{theme.name}</span>
-                      <span className="text-[11px] text-muted capitalize">{theme.mode}</span>
-                    </span>
-                    <span
-                      className="h-4 w-4 rounded-full border border-border"
-                      style={{ backgroundColor: theme.tokens.accent }}
-                      aria-hidden="true"
-                    />
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-
-          <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <div>
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">
-                Sound
-              </h3>
-              <div className="mt-2 flex flex-col gap-1">
-                {(['off', 'subtle', 'on'] as const satisfies readonly SoundMode[]).map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    disabled={soundUnavailable && mode !== 'off'}
-                    onClick={() => onUpdatePrefs({ sound: mode })}
-                    aria-pressed={prefs.sound === mode}
-                    className={`rounded border px-2.5 py-1.5 text-left text-xs capitalize ${
-                      prefs.sound === mode
-                        ? 'border-accent bg-accent text-accent-fg font-semibold'
-                        : 'border-border bg-surface-2 text-text'
-                    } disabled:opacity-40`}
-                  >
-                    {mode}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">
-                Reduced Motion
-              </h3>
-              <div className="mt-2 flex flex-col gap-1">
-                {(['auto', 'on', 'off'] as const satisfies readonly ReducedMotionMode[]).map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() => onUpdatePrefs({ reducedMotion: mode })}
-                    aria-pressed={prefs.reducedMotion === mode}
-                    className={`rounded border px-2.5 py-1.5 text-left text-xs capitalize ${
-                      prefs.reducedMotion === mode
-                        ? 'border-accent bg-accent text-accent-fg font-semibold'
-                        : 'border-border bg-surface-2 text-text'
-                    }`}
-                  >
-                    {mode}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">
-                Touch Keypad
-              </h3>
-              <div className="mt-2 flex flex-col gap-1">
-                {(['auto', 'always', 'never'] as const satisfies readonly KeypadMode[]).map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() => onUpdatePrefs({ keypad: mode })}
-                    aria-pressed={prefs.keypad === mode}
-                    className={`rounded border px-2.5 py-1.5 text-left text-xs capitalize ${
-                      prefs.keypad === mode
-                        ? 'border-accent bg-accent text-accent-fg font-semibold'
-                        : 'border-border bg-surface-2 text-text'
-                    }`}
-                  >
-                    {mode}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </section>
-
-          <section className="border-t border-border pt-4">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">
-              Data &amp; Backups
-            </h3>
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              {onOpenStatsPortability && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenStatsPortability();
-                  }}
-                  className="rounded-md border border-border bg-surface-2 px-3 py-1.5 text-xs font-medium text-text hover:border-accent"
-                >
-                  Open Export / Import in Stats →
-                </button>
-              )}
-
-              {!confirmReset ? (
-                <button
-                  type="button"
-                  onClick={() => setConfirmReset(true)}
-                  className="rounded-md border border-danger/50 bg-surface-2 px-3 py-1.5 text-xs font-medium text-danger hover:bg-danger hover:text-accent-fg"
-                >
-                  Reset Local Data
-                </button>
-              ) : (
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onResetAll();
-                      setConfirmReset(false);
-                    }}
-                    className="rounded-md bg-danger px-3 py-1.5 text-xs font-semibold text-bg"
-                  >
-                    Click again to permanently clear history
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmReset(false)}
-                    className="rounded-md border border-border bg-surface-2 px-2.5 py-1.5 text-xs text-text"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              )}
-            </div>
-          </section>
+        <nav className="settings-nav" aria-label="Settings categories">
+          {SECTIONS.map((section, i) => (
+            <button type="button" key={section}
+              aria-pressed={!globalSearch && selected === section}
+              onClick={e => {
+                setSelected(section); setSearch('');
+                e.currentTarget.scrollIntoView?.({ inline: 'nearest', block: 'nearest' });
+              }}>
+              <span aria-hidden="true">0{i + 1}</span>{section}
+            </button>
+          ))}
+        </nav>
+        <div ref={panel} className="settings-panel" tabIndex={0} role="region" aria-label="Settings options">
+          {SECTIONS.map(section => {
+            if (!globalSearch && section !== selected) return null;
+            if (section === 'Protocols') return <ProtocolSettings key={section} query={q} prefs={prefs} update={update} />;
+            if (section === 'Themes') return <ThemeLibrary key={section} prefs={prefs} query={q} update={update} />;
+            return controls(section);
+          })}
+          {globalSearch && <p className="settings-empty" role="status">No settings match “{search}”. Try “timer” or “keypad”.</p>}
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }
+
+export function SettingsSheet(props: SettingsSheetProps) {
+  return props.open ? <SettingsDialog {...props} /> : null;
+}
+
