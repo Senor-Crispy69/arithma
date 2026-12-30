@@ -5,6 +5,7 @@ import {
 } from '../engine/community';
 import type { SessionMode } from '../engine/types';
 import {
+  OFFLINE_LEADERBOARD_MESSAGE,
   useCloudSync,
   type CloudFriendship,
   type FriendActivityRow,
@@ -265,7 +266,10 @@ function Scoreboard({
 
       {scope !== 'local' && (
         cloudError ? (
-          <p role="alert" className="rounded-lg bg-bg p-4 text-center text-sm text-danger">
+          <p
+            role={cloudError === OFFLINE_LEADERBOARD_MESSAGE ? 'status' : 'alert'}
+            className={`rounded-lg bg-bg p-4 text-center text-sm ${cloudError === OFFLINE_LEADERBOARD_MESSAGE ? 'text-muted' : 'text-danger'}`}
+          >
             {cloudError}
           </p>
         ) : cloudLoading && cloudRows.length === 0 ? (
@@ -768,16 +772,43 @@ export function CommunityScreen() {
     };
   }, []);
 
+  const {
+    refreshFriendships,
+    fetchLeaderboard,
+    fetchFriendActivity,
+    fetchPeerBestScores,
+  } = cloud;
+  const cloudUserId = cloud.user?.id ?? null;
+
+  useEffect(() => {
+    if (!cloudUserId) return;
+    void refreshFriendships();
+    const handleFocus = () => {
+      void refreshFriendships();
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshFriendships();
+      }
+    };
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [cloudUserId, refreshFriendships]);
+
   useEffect(() => {
     if (scope === 'local' || !cloud.isConfigured) return;
-    if (scope === 'friends' && !cloud.user) {
+    if (scope === 'friends' && !cloudUserId) {
       setCloudRows([]);
       return;
     }
     let active = true;
     setCloudLoading(true);
     setCloudError(null);
-    void cloud.fetchLeaderboard({
+    void fetchLeaderboard({
       mode: filter.mode,
       duration: filter.duration,
       preset: filter.preset,
@@ -791,31 +822,31 @@ export function CommunityScreen() {
       setCloudLoading(false);
     });
     return () => { active = false; };
-  }, [scope, filter, period, monday, cloud, cloud.user, cloudRefreshNonce]);
+  }, [scope, filter, period, monday, cloud.isConfigured, cloudUserId, online, fetchLeaderboard, cloudRefreshNonce]);
 
   useEffect(() => {
-    if (!cloud.user || !online) {
+    if (!cloudUserId || !online) {
       setCloudActivity([]);
       return;
     }
     let active = true;
-    void cloud.fetchFriendActivity(20).then((res) => {
+    void fetchFriendActivity(20).then((res) => {
       if (active && !res.error) setCloudActivity(res.rows);
     });
     return () => { active = false; };
-  }, [cloud, cloud.user, online, cloud.friendships, cloud.lastSyncedAt]);
+  }, [cloudUserId, online, fetchFriendActivity, cloud.friendships, cloud.lastSyncedAt]);
 
   useEffect(() => {
-    if (!selectedPeer || !cloud.user || !online) {
+    if (!selectedPeer || !cloudUserId || !online) {
       setPeerScores(null);
       return;
     }
     let active = true;
-    void cloud.fetchPeerBestScores(selectedPeer.peerId).then((res) => {
+    void fetchPeerBestScores(selectedPeer.peerId).then((res) => {
       if (active) setPeerScores(res.error ? [] : res.scores);
     });
     return () => { active = false; };
-  }, [selectedPeer, cloud, cloud.user, online]);
+  }, [selectedPeer, cloudUserId, online, fetchPeerBestScores]);
 
   const { handle, friends } = community ?? EMPTY_COMMUNITY;
   const self = { handle: cloud.profile?.handle ?? handle, scores };
@@ -828,12 +859,17 @@ export function CommunityScreen() {
 
   let statusBadge = `Local profile · Signed out${!online ? ' · Offline' : ''}`;
   if (cloud.user) {
+    const handlePrefix = cloud.profile?.handle ? '@' + cloud.profile.handle + ' · ' : '';
     if (!online || cloud.syncStatus === 'offline-queued' || cloud.syncStatus === 'offline-local') {
-      statusBadge = cloud.queuedCount > 0 ? `Offline · ${cloud.queuedCount} queued` : 'Offline';
+      statusBadge = cloud.queuedCount > 0
+        ? `${handlePrefix}Offline · ${cloud.queuedCount} queued`
+        : `${handlePrefix}Offline`;
     } else if (cloud.syncStatus === 'syncing') {
-      statusBadge = `${cloud.profile?.handle ? '@' + cloud.profile.handle + ' · ' : ''}Syncing…`;
+      statusBadge = `${handlePrefix}Syncing…`;
     } else if (cloud.syncStatus === 'error') {
-      statusBadge = `${cloud.profile?.handle ? '@' + cloud.profile.handle + ' · ' : ''}Sync error`;
+      statusBadge = cloud.queuedCount > 0
+        ? `${handlePrefix}Sync error · ${cloud.queuedCount} queued`
+        : `${handlePrefix}Sync error`;
     } else if (cloud.profile?.handle) {
       statusBadge = `@${cloud.profile.handle} · Synced`;
     } else {

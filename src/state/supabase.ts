@@ -29,8 +29,9 @@ export const supabase: SupabaseClient | null = isCloudConfigured
 const handledCodes = new Set<string>();
 let inflightRedirect: Promise<{ error: string | null }> | null = null;
 
-function stripOAuthParams(restoreHash: boolean): void {
+export function stripOAuthParams(restoreHash: boolean): void {
   if (typeof window === 'undefined') return;
+  const prevHash = window.location.hash;
   const url = new URL(window.location.href);
   for (const param of ['code', 'state', 'error', 'error_description', 'error_code']) {
     url.searchParams.delete(param);
@@ -49,6 +50,9 @@ function stripOAuthParams(restoreHash: boolean): void {
   }
   const cleanUrl = `${url.pathname}${url.search}${nextHash}`;
   window.history.replaceState(window.history.state, '', cleanUrl);
+  if (nextHash !== prevHash) {
+    window.dispatchEvent(new Event('hashchange'));
+  }
 }
 
 /**

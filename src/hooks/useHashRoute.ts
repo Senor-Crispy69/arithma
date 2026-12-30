@@ -39,21 +39,28 @@ export function parseHashScreen(hash: string): ScreenId {
   return 'home';
 }
 
+function resolveCurrentScreen(): ScreenId {
+  if (typeof window === 'undefined') return 'home';
+  if (!window.location.hash && window.location.pathname.replace(/\/+$/, '') === '/privacy') {
+    return 'privacy';
+  }
+  return parseHashScreen(window.location.hash);
+}
+
 export function useHashRoute(): [ScreenId, (next: ScreenId) => void] {
-  const [screen, setScreen] = useState<ScreenId>(() => {
-    if (typeof window === 'undefined') return 'home';
-    if (!window.location.hash && window.location.pathname.replace(/\/+$/, '') === '/privacy') {
-      return 'privacy';
-    }
-    return parseHashScreen(window.location.hash);
-  });
+  const [screen, setScreen] = useState<ScreenId>(resolveCurrentScreen);
 
   useEffect(() => {
     const onHashChange = () => {
-      setScreen(parseHashScreen(window.location.hash));
+      setScreen(resolveCurrentScreen());
     };
+    onHashChange();
     window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
+    window.addEventListener('popstate', onHashChange);
+    return () => {
+      window.removeEventListener('hashchange', onHashChange);
+      window.removeEventListener('popstate', onHashChange);
+    };
   }, []);
 
   const navigate = useCallback((next: ScreenId) => {

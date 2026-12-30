@@ -119,8 +119,10 @@
         </p>
         <ul>
           <li>
-            <strong>Authentication account:</strong> your unique user ID and email address provided
-            by Google or GitHub to authenticate your session.
+            <strong>Authentication account:</strong> your unique user ID, email address, display
+            name, username, and profile picture (avatar URL) provided by Google or GitHub during
+            OAuth sign-in, stored in Supabase Auth strictly to authenticate your account. None of
+            these fields are shown on public leaderboards.
           </li>
           <li>
             <strong>Public leaderboard profile:</strong> the optional <code>@handle</code> you
@@ -181,8 +183,8 @@
           <li>
             <strong>Delete cloud account:</strong> remove your account and associated cloud records
             (which cascade-delete across profiles, runs, replays, sync state, and friendships) by
-            opening a deletion request on the
-            <a href="https://github.com/Senor-Crispy69/arithma/issues">Arithma GitHub repository</a>
+            opening a deletion request on the public
+            <a href="https://github.com/Senor-Crispy69/arithma/issues">Arithma GitHub repository issue tracker</a>
             or contacting the site owner via the domain listed on
             <a href="https://arithma.officialdobo.xyz/">arithma.officialdobo.xyz</a>.
           </li>

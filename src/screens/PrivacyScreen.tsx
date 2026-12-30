@@ -38,9 +38,10 @@ export function PrivacyScreen({ onBack }: { onBack: () => void }) {
           <h2 className="text-lg font-semibold text-text">What Cloud Sign-In Stores</h2>
           <ul className="list-disc space-y-2 pl-5 text-sm leading-relaxed text-muted">
             <li>
-              <strong className="text-text">Authentication account:</strong> your user ID and email
-              from Google or GitHub, used solely to authenticate your session. Your email is never
-              displayed publicly.
+              <strong className="text-text">Authentication account:</strong> your unique user ID,
+              email address, display name, username, and profile picture (avatar URL) provided by
+              Google or GitHub during OAuth sign-in, stored in Supabase Auth strictly to
+              authenticate your account. None of these fields are shown on public leaderboards.
             </li>
             <li>
               <strong className="text-text">Public leaderboard identity:</strong> your optional{' '}
@@ -89,14 +90,14 @@ export function PrivacyScreen({ onBack }: { onBack: () => void }) {
               <strong className="text-text">Settings → Data &amp; sync</strong>.
             </li>
             <li>
-              Request permanent deletion of your cloud account and cascaded records via the{' '}
+              Request permanent deletion of your cloud account and cascaded records via the public{' '}
               <a
                 href="https://github.com/Senor-Crispy69/arithma/issues"
                 target="_blank"
                 rel="noreferrer"
                 className="font-medium text-accent underline underline-offset-2"
               >
-                Arithma GitHub repository
+                Arithma GitHub repository issue tracker
               </a>
               .
             </li>

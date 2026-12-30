@@ -92,12 +92,17 @@ test('privacy policy renders statically and in-app with AA contrast and no overf
 }) => {
   const staticRes = await request.get('/privacy/index.html');
   expect(staticRes.status()).toBe(200);
-  expect(await staticRes.text()).toContain('Privacy Policy');
+  const staticText = await staticRes.text();
+  expect(staticText).toContain('Privacy Policy');
+  expect(staticText).toContain('display');
+  expect(staticText).toContain('username');
+  expect(staticText).toContain('profile picture');
 
   for (const [width, height] of [[1440, 900], [375, 667]] as const) {
     await page.setViewportSize({ width, height });
     await page.goto('/#/privacy');
     await expect(page.getByRole('heading', { name: 'Privacy Policy' })).toBeVisible();
+    await expect(page.locator('article')).toContainText('display name, username, and profile picture');
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth,
     );
@@ -134,4 +139,16 @@ test('signed-out Global leaderboard tab loads cleanly without console errors', a
     await expect(page.getByTestId('leaderboards')).toBeVisible();
   }
   expect(errors).toEqual([]);
+});
+
+test('OAuth redirect restores #/community immediately without requiring reload', async ({ page }) => {
+  await page.addInitScript(() => {
+    sessionStorage.setItem('arithma.oauthReturnHash', '#/community');
+  });
+  await page.goto('/?error=access_denied');
+  await expect(page.getByRole('heading', { name: 'Leaderboards', exact: true })).toBeVisible();
+  expect(await page.evaluate(() => ({
+    hash: window.location.hash,
+    search: window.location.search,
+  }))).toEqual({ hash: '#/community', search: '' });
 });

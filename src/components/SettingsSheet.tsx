@@ -204,7 +204,7 @@ function SettingsDialog({
                       : cloud.syncStatus === 'offline-local'
                         ? 'Offline'
                         : cloud.syncStatus === 'error'
-                          ? `Sync error${cloud.syncError ? `: ${cloud.syncError}` : ''}`
+                          ? `Sync error${cloud.queuedCount > 0 ? ` (${cloud.queuedCount} queued)` : ''}${cloud.syncError ? `: ${cloud.syncError}` : ''}`
                           : 'Synced'}
                   {cloud.lastSyncedAt && cloud.syncStatus === 'synced'
                     ? ` (${new Date(cloud.lastSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`

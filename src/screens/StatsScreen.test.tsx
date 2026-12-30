@@ -1,9 +1,13 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import type { User } from '@supabase/supabase-js';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { toLocalDateKey } from '../engine/scoring';
+import { CloudSyncContext, DEFAULT_CLOUD_SYNC } from '../state/cloudSync';
 import { STORAGE_KEYS, createDefaultState, persistStateImmediate } from '../state/storage';
+import { ArithmaStoreProvider } from '../state/store';
 import { App } from '../App';
+import { StatsScreen } from './StatsScreen';
 
 describe('StatsScreen', () => {
   beforeEach(() => {
@@ -71,5 +75,30 @@ describe('StatsScreen', () => {
 
     const filterGroup = screen.getByRole('group', { name: /filter runs/i });
     expect(filterGroup.className).toContain('flex-wrap');
+  });
+
+  it('shows the signed-in @handle instead of Local profile', () => {
+    const cloud = {
+      ...DEFAULT_CLOUD_SYNC,
+      isConfigured: true,
+      user: { id: 'u1', email: 'alice@example.com' } as User,
+      profile: { id: 'u1', handle: 'alice_math', xp: 42 },
+      syncStatus: 'synced' as const,
+    };
+
+    render(
+      <ArithmaStoreProvider>
+        <CloudSyncContext.Provider value={cloud}>
+          <StatsScreen
+            onDrill={vi.fn()}
+            onGoSprint={vi.fn()}
+            onLaunchPractice={vi.fn()}
+          />
+        </CloudSyncContext.Provider>
+      </ArithmaStoreProvider>,
+    );
+
+    expect(screen.getByText(/@alice_math/)).toBeVisible();
+    expect(screen.queryByText(/Local profile/i)).not.toBeInTheDocument();
   });
 });

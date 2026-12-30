@@ -74,6 +74,11 @@ import {
 } from './supabase';
 
 export const SYNC_QUEUE_KEY = 'arithma.v1.syncQueue';
+export const CLOUD_PROFILE_KEY = 'arithma.v1.cloudProfile';
+export const OFFLINE_LEADERBOARD_MESSAGE =
+  "You're offline. Cloud scores will load when you reconnect.";
+export const OFFLINE_ACTION_MESSAGE =
+  "You're offline. Try again when you reconnect.";
 export const MAX_REPLAY_EVENTS = 4096;
 
 export type SyncStatus =
@@ -266,6 +271,85 @@ export function saveSyncQueue(queue: SyncQueueData): boolean {
     return true;
   } catch {
     return false;
+  }
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function isNetworkError(err: unknown): boolean {
+  const message =
+    typeof err === 'string'
+      ? err
+      : err instanceof Error
+        ? err.message
+        : isObject(err) && typeof err.message === 'string'
+          ? err.message
+          : '';
+  const lower = message.toLowerCase();
+  return (
+    lower.includes('failed to fetch') ||
+    lower.includes('networkerror') ||
+    lower.includes('network request failed') ||
+    lower.includes('load failed') ||
+    lower.includes('fetch failed') ||
+    lower.includes('err_internet_disconnected') ||
+    lower.includes('the internet connection appears to be offline')
+  );
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function resolveFailureSyncStatus(
+  err: unknown,
+  browserOnline: boolean,
+  pendingRunsCount: number,
+): SyncStatus {
+  if (!browserOnline || isNetworkError(err)) {
+    return pendingRunsCount > 0 ? 'offline-queued' : 'offline-local';
+  }
+  return 'error';
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function readCachedProfile(userId: string): CloudProfile | null {
+  try {
+    const raw = localStorage.getItem(CLOUD_PROFILE_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!isObject(parsed)) return null;
+    if (parsed.id !== userId) return null;
+    const handle =
+      parsed.handle === null || parsed.handle === undefined
+        ? null
+        : validHandle(parsed.handle)
+          ? parsed.handle
+          : null;
+    if (parsed.handle !== null && parsed.handle !== undefined && handle === null) {
+      return null;
+    }
+    const xp =
+      typeof parsed.xp === 'number' && Number.isFinite(parsed.xp) && parsed.xp >= 0
+        ? Math.round(parsed.xp)
+        : 0;
+    return { id: userId, handle, xp };
+  } catch {
+    return null;
+  }
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function saveCachedProfile(profile: CloudProfile): void {
+  try {
+    localStorage.setItem(CLOUD_PROFILE_KEY, JSON.stringify(profile));
+  } catch {
+    // Ignore storage failures
+  }
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function clearCachedProfile(): void {
+  try {
+    localStorage.removeItem(CLOUD_PROFILE_KEY);
+  } catch {
+    // Ignore storage failures
   }
 }
 
@@ -491,42 +575,66 @@ async function uploadRunsWithFallback(
   for (let i = 0; i < runs.length; i += chunkSize) {
     const chunk = runs.slice(i, i + chunkSize);
     const rows = chunk.map((run) => toCloudRunRow(userId, run, nowMs));
-    const { error } = await supabase.from('runs').upsert(rows, { onConflict: 'user_id,id' });
-    if (!error) {
-      for (const run of chunk) uploadedIds.add(run.id);
-      continue;
+    try {
+      const { error } = await supabase.from('runs').upsert(rows, { onConflict: 'user_id,id' });
+      if (!error) {
+        for (const run of chunk) uploadedIds.add(run.id);
+        continue;
+      }
+      if (isNetworkError(error)) {
+        lastError = error.message;
+        break;
+      }
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : 'Failed to fetch';
+      break;
     }
     // Fall back to individual upserts so one rejected run never blocks valid runs.
     for (let j = 0; j < chunk.length; j += 1) {
       const run = chunk[j]!;
       const row = rows[j]!;
-      const single = await supabase.from('runs').upsert(row, { onConflict: 'user_id,id' });
-      if (single.error) {
-        lastError = single.error.message;
-      } else {
-        uploadedIds.add(run.id);
+      try {
+        const single = await supabase.from('runs').upsert(row, { onConflict: 'user_id,id' });
+        if (single.error) {
+          lastError = single.error.message;
+          if (isNetworkError(single.error)) break;
+        } else {
+          uploadedIds.add(run.id);
+        }
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : 'Failed to fetch';
+        break;
       }
     }
+    if (lastError && isNetworkError(lastError)) break;
   }
 
   // Upsert private replays only for parent runs that exist in public.runs.
-  const replays = runs
-    .filter((run) => uploadedIds.has(run.id) && run.replay && run.replay.length > 0)
-    .map((run) => ({
-      user_id: userId,
-      run_id: run.id.slice(0, 128),
-      events: run.replay!.slice(0, MAX_REPLAY_EVENTS),
-      truncated: Boolean(run.replayTruncated || run.replay!.length > MAX_REPLAY_EVENTS),
-    }));
+  if (!(lastError && isNetworkError(lastError))) {
+    const replays = runs
+      .filter((run) => uploadedIds.has(run.id) && run.replay && run.replay.length > 0)
+      .map((run) => ({
+        user_id: userId,
+        run_id: run.id.slice(0, 128),
+        events: run.replay!.slice(0, MAX_REPLAY_EVENTS),
+        truncated: Boolean(run.replayTruncated || run.replay!.length > MAX_REPLAY_EVENTS),
+      }));
 
-  if (replays.length > 0) {
-    for (let i = 0; i < replays.length; i += 10) {
-      const slice = replays.slice(i, i + 10);
-      const { error } = await supabase
-        .from('run_replays')
-        .upsert(slice, { onConflict: 'user_id,run_id' });
-      if (error) {
-        lastError = error.message;
+    if (replays.length > 0) {
+      for (let i = 0; i < replays.length; i += 10) {
+        const slice = replays.slice(i, i + 10);
+        try {
+          const { error } = await supabase
+            .from('run_replays')
+            .upsert(slice, { onConflict: 'user_id,run_id' });
+          if (error) {
+            lastError = error.message;
+            if (isNetworkError(error)) break;
+          }
+        } catch (err) {
+          lastError = err instanceof Error ? err.message : 'Failed to fetch';
+          break;
+        }
       }
     }
   }
@@ -562,7 +670,8 @@ export interface CloudSyncContextValue {
 }
 
 const noopResult = async () => ({ error: 'Cloud sync is unavailable in this build.' });
-const DEFAULT_CLOUD_SYNC: CloudSyncContextValue = {
+// eslint-disable-next-line react-refresh/only-export-components
+export const DEFAULT_CLOUD_SYNC: CloudSyncContextValue = {
   isConfigured: false,
   online: typeof navigator !== 'undefined' ? navigator.onLine : true,
   authLoading: false,
@@ -589,7 +698,8 @@ const DEFAULT_CLOUD_SYNC: CloudSyncContextValue = {
   fetchPeerBestScores: async () => ({ scores: [], error: null }),
 };
 
-const CloudSyncContext = createContext<CloudSyncContextValue>(DEFAULT_CLOUD_SYNC);
+// eslint-disable-next-line react-refresh/only-export-components
+export const CloudSyncContext = createContext<CloudSyncContextValue>(DEFAULT_CLOUD_SYNC);
 
 function syncLocalCommunityHandle(handle: string): void {
   const existing = readCommunity();
@@ -623,51 +733,60 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
   const mountedRef = useRef(false);
   const isApplyingRemoteRef = useRef(false);
   const syncInFlightRef = useRef(false);
+  const friendshipsInFlightRef = useRef(false);
   const pulledUserIdRef = useRef<string | null>(null);
   const seenRunIdsRef = useRef<Set<string>>(new Set(state.runs.map((r) => r.id)));
   const prevStateRef = useRef(state);
   const flushTimerRef = useRef<number | null>(null);
 
   const refreshFriendshipsFor = useCallback(async (uid: string) => {
-    if (!supabase || !onlineRef.current) return;
-    const { data, error } = await supabase
-      .from('friendships')
-      .select('id, requester_id, addressee_id, status, created_at')
-      .or(`requester_id.eq.${uid},addressee_id.eq.${uid}`)
-      .order('created_at', { ascending: false });
-    if (error || !data) return;
+    if (!supabase || friendshipsInFlightRef.current) return;
+    if (!onlineRef.current) return;
+    friendshipsInFlightRef.current = true;
+    try {
+      const { data, error } = await supabase
+        .from('friendships')
+        .select('id, requester_id, addressee_id, status, created_at')
+        .or(`requester_id.eq.${uid},addressee_id.eq.${uid}`)
+        .order('created_at', { ascending: false });
+      if (error || !data) return;
 
-    const rows = data as CloudFriendshipRow[];
-    const peerIds = [
-      ...new Set(rows.map((row) => (row.requester_id === uid ? row.addressee_id : row.requester_id))),
-    ];
-    const handleMap = new Map<string, string | null>();
-    if (peerIds.length > 0) {
-      const profilesRes = await supabase
-        .from('profiles')
-        .select('id, handle')
-        .in('id', peerIds);
-      if (profilesRes.data) {
-        for (const p of profilesRes.data as { id: string; handle: string | null }[]) {
-          handleMap.set(p.id, p.handle);
+      const rows = data as CloudFriendshipRow[];
+      const peerIds = [
+        ...new Set(rows.map((row) => (row.requester_id === uid ? row.addressee_id : row.requester_id))),
+      ];
+      const handleMap = new Map<string, string | null>();
+      if (peerIds.length > 0) {
+        const profilesRes = await supabase
+          .from('profiles')
+          .select('id, handle')
+          .in('id', peerIds);
+        if (profilesRes.data) {
+          for (const p of profilesRes.data as { id: string; handle: string | null }[]) {
+            handleMap.set(p.id, p.handle);
+          }
         }
       }
-    }
 
-    setFriendships(
-      rows.map((row) => {
-        const outgoing = row.requester_id === uid;
-        const peerId = outgoing ? row.addressee_id : row.requester_id;
-        return {
-          id: row.id,
-          peerId,
-          peerHandle: handleMap.get(peerId) ?? null,
-          status: row.status,
-          direction: outgoing ? 'outgoing' : 'incoming',
-          createdAt: row.created_at,
-        };
-      }),
-    );
+      setFriendships(
+        rows.map((row) => {
+          const outgoing = row.requester_id === uid;
+          const peerId = outgoing ? row.addressee_id : row.requester_id;
+          return {
+            id: row.id,
+            peerId,
+            peerHandle: handleMap.get(peerId) ?? null,
+            status: row.status,
+            direction: outgoing ? 'outgoing' : 'incoming',
+            createdAt: row.created_at,
+          };
+        }),
+      );
+    } catch {
+      // Silently ignore transient network failures on background refresh.
+    } finally {
+      friendshipsInFlightRef.current = false;
+    }
   }, []);
 
   const refreshFriendships = useCallback(async () => {
@@ -694,7 +813,7 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
       const uploadRes = await uploadRunsWithFallback(uid, queue.runs);
       let stateError: string | null = null;
 
-      if (queue.stateDirty) {
+      if (queue.stateDirty && !(uploadRes.error && isNetworkError(uploadRes.error))) {
         const latest = stateRef.current;
         const stateRes = await supabase
           .from('user_sync_state')
@@ -702,36 +821,59 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
         if (stateRes.error) {
           stateError = stateRes.error.message;
         }
-        const xpRes = await supabase
-          .from('profiles')
-          .update({ xp: Math.max(0, Math.round(latest.meta.xp ?? 0)) })
-          .eq('id', uid);
-        if (xpRes.error && !stateError) {
-          stateError = xpRes.error.message;
+        if (!(stateRes.error && isNetworkError(stateRes.error))) {
+          const nextXp = Math.max(0, Math.round(latest.meta.xp ?? 0));
+          const xpRes = await supabase
+            .from('profiles')
+            .update({ xp: nextXp })
+            .eq('id', uid);
+          if (xpRes.error && !stateError) {
+            stateError = xpRes.error.message;
+          } else if (!xpRes.error) {
+            setProfile((prev) => {
+              const updated = prev ? { ...prev, xp: nextXp } : readCachedProfile(uid);
+              if (updated) {
+                const next = { ...updated, xp: nextXp };
+                saveCachedProfile(next);
+                return next;
+              }
+              return prev;
+            });
+          }
         }
       }
 
       const remainingRuns = queue.runs.filter((r) => !uploadRes.uploadedIds.has(r.id));
+      const err = uploadRes.error ?? stateError;
+      const keepDirty = Boolean(stateError) || Boolean(err && isNetworkError(err) && queue.stateDirty);
       const nextQueue: SyncQueueData = {
         runs: remainingRuns,
-        stateDirty: Boolean(stateError),
-        localUpdatedAt: remainingRuns.length > 0 || stateError ? queue.localUpdatedAt : null,
+        stateDirty: keepDirty,
+        localUpdatedAt: remainingRuns.length > 0 || keepDirty ? queue.localUpdatedAt : null,
       };
       saveSyncQueue(nextQueue);
       setQueuedCount(remainingRuns.length);
 
-      const err = uploadRes.error ?? stateError;
       if (err) {
-        setSyncError(err);
-        setSyncStatus(onlineRef.current ? 'error' : remainingRuns.length > 0 ? 'offline-queued' : 'offline-local');
+        const nextStatus = resolveFailureSyncStatus(err, onlineRef.current, remainingRuns.length);
+        setSyncError(nextStatus === 'error' ? err : null);
+        setSyncStatus(nextStatus);
       } else {
         setLastSyncedAt(new Date().toISOString());
         setSyncStatus('synced');
       }
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Unable to sync right now.';
-      setSyncError(message);
-      setSyncStatus(onlineRef.current ? 'error' : 'offline-queued');
+      const pending = readSyncQueue().runs.length;
+      setQueuedCount(pending);
+      const nextStatus = resolveFailureSyncStatus(err, onlineRef.current, pending);
+      setSyncError(
+        nextStatus === 'error'
+          ? err instanceof Error
+            ? err.message
+            : 'Unable to sync right now.'
+          : null,
+      );
+      setSyncStatus(nextStatus);
     } finally {
       syncInFlightRef.current = false;
     }
@@ -749,6 +891,7 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
     syncInFlightRef.current = true;
     setSyncStatus('syncing');
     setSyncError(null);
+    let pulledSuccessfully = false;
 
     try {
       const [profileRes, stateRes, runsRes, replaysRes] = await Promise.all([
@@ -774,10 +917,15 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
         null;
 
       if (firstError) {
-        setSyncError(firstError);
-        setSyncStatus('error');
+        const pending = readSyncQueue().runs.length;
+        setQueuedCount(pending);
+        const nextStatus = resolveFailureSyncStatus(firstError, onlineRef.current, pending);
+        setSyncError(nextStatus === 'error' ? firstError : null);
+        setSyncStatus(nextStatus);
+        if (nextStatus === 'error') pulledSuccessfully = true;
         return;
       }
+      pulledSuccessfully = true;
 
       const loadedProfile: CloudProfile = profileRes.data
         ? {
@@ -857,31 +1005,44 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
         .eq('id', uid);
 
       loadedProfile.xp = nextXp;
+      saveCachedProfile(loadedProfile);
       setProfile(loadedProfile);
 
       const remainingRuns = queue.runs.filter((r) => !uploadRes.uploadedIds.has(r.id));
       const pushErr = uploadRes.error ?? upsertState.error?.message ?? xpRes.error?.message ?? null;
+      const keepDirty = Boolean(upsertState.error) || Boolean(pushErr && isNetworkError(pushErr) && queue.stateDirty);
       saveSyncQueue({
         runs: remainingRuns,
-        stateDirty: Boolean(upsertState.error),
-        localUpdatedAt: remainingRuns.length > 0 || upsertState.error ? queue.localUpdatedAt : null,
+        stateDirty: keepDirty,
+        localUpdatedAt: remainingRuns.length > 0 || keepDirty ? queue.localUpdatedAt : null,
       });
       setQueuedCount(remainingRuns.length);
 
       await refreshFriendshipsFor(uid);
 
       if (pushErr) {
-        setSyncError(pushErr);
-        setSyncStatus('error');
+        const nextStatus = resolveFailureSyncStatus(pushErr, onlineRef.current, remainingRuns.length);
+        setSyncError(nextStatus === 'error' ? pushErr : null);
+        setSyncStatus(nextStatus);
       } else {
         setLastSyncedAt(new Date().toISOString());
         setSyncStatus('synced');
       }
     } catch (err) {
-      setSyncError(err instanceof Error ? err.message : 'Unable to sync with cloud.');
-      setSyncStatus(onlineRef.current ? 'error' : 'offline-queued');
+      const pending = readSyncQueue().runs.length;
+      setQueuedCount(pending);
+      const nextStatus = resolveFailureSyncStatus(err, onlineRef.current, pending);
+      if (nextStatus === 'error') {
+        pulledSuccessfully = true;
+        setSyncError(err instanceof Error ? err.message : 'Unable to sync with cloud.');
+      } else {
+        setSyncError(null);
+      }
+      setSyncStatus(nextStatus);
     } finally {
-      pulledUserIdRef.current = uid;
+      if (pulledSuccessfully) {
+        pulledUserIdRef.current = uid;
+      }
       syncInFlightRef.current = false;
     }
   }, [restoreBackup, refreshFriendshipsFor]);
@@ -910,7 +1071,14 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
       const { data, error } = await supabase.auth.getSession();
       if (!active) return;
       if (error) setAuthError(error.message);
-      setSession(data.session ?? null);
+      const nextSession = data.session ?? null;
+      setSession(nextSession);
+      if (nextSession?.user.id) {
+        const cached = readCachedProfile(nextSession.user.id);
+        if (cached) {
+          setProfile((prev) => (prev?.id === nextSession.user.id ? prev : cached));
+        }
+      }
       setAuthLoading(false);
     })();
 
@@ -918,10 +1086,16 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
       setSession(nextSession);
       if (!nextSession) {
         pulledUserIdRef.current = null;
+        clearCachedProfile();
         setProfile(null);
         setFriendships([]);
         setSyncError(null);
         setSyncStatus(onlineRef.current ? 'local' : 'offline-local');
+      } else {
+        const cached = readCachedProfile(nextSession.user.id);
+        if (cached) {
+          setProfile((prev) => (prev?.id === nextSession.user.id ? prev : cached));
+        }
       }
     });
 
@@ -945,10 +1119,21 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
     void pullAndMerge(uid);
   }, [session?.user.id, online, pullAndMerge]);
 
-  // Online / offline listeners
+  // Online / offline and focus recovery listeners
   useEffect(() => {
+    function retryIfNeeded() {
+      const uid = userIdRef.current;
+      if (!uid || !supabase || !onlineRef.current) return;
+      const queue = readSyncQueue();
+      if (pulledUserIdRef.current !== uid) {
+        void pullAndMerge(uid);
+      } else if (queue.runs.length > 0 || queue.stateDirty) {
+        void flushQueue(uid);
+      }
+    }
     function handleOnline() {
       setOnline(true);
+      onlineRef.current = true;
       const uid = userIdRef.current;
       if (uid && supabase) {
         void (pulledUserIdRef.current !== uid ? pullAndMerge(uid) : flushQueue(uid));
@@ -958,15 +1143,23 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
     }
     function handleOffline() {
       setOnline(false);
+      onlineRef.current = false;
       const pending = readSyncQueue().runs.length;
       setQueuedCount(pending);
       setSyncStatus(pending > 0 ? 'offline-queued' : 'offline-local');
     }
+    function handleVisibility() {
+      if (document.visibilityState === 'visible') retryIfNeeded();
+    }
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
+    window.addEventListener('focus', retryIfNeeded);
+    document.addEventListener('visibilitychange', handleVisibility);
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('focus', retryIfNeeded);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [pullAndMerge, flushQueue]);
 
@@ -1050,6 +1243,7 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
     setAuthError(null);
     await signOutCloud();
     clearSyncQueue();
+    clearCachedProfile();
     setQueuedCount(0);
     setSession(null);
     setProfile(null);
@@ -1068,20 +1262,35 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
       if (!validHandle(handle)) {
         return { error: 'Use 2–20 letters, digits or underscores.' };
       }
-      const { error } = await supabase
-        .from('profiles')
-        .update({ handle })
-        .eq('id', uid);
-      if (error) {
+      try {
+        const { error } = await supabase
+          .from('profiles')
+          .update({ handle })
+          .eq('id', uid);
+        if (error) {
+          if (isNetworkError(error)) return { error: OFFLINE_ACTION_MESSAGE };
+          return {
+            error: mapSupabaseError(error, 'That @handle is already taken. Choose another.'),
+          };
+        }
+      } catch (err) {
         return {
-          error: mapSupabaseError(error, 'That @handle is already taken. Choose another.'),
+          error: isNetworkError(err)
+            ? OFFLINE_ACTION_MESSAGE
+            : err instanceof Error
+              ? err.message
+              : 'Unable to save handle.',
         };
       }
-      setProfile((prev) => ({
-        id: uid,
-        handle,
-        xp: prev?.xp ?? Math.max(0, Math.round(stateRef.current.meta.xp ?? 0)),
-      }));
+      setProfile((prev) => {
+        const next: CloudProfile = {
+          id: uid,
+          handle,
+          xp: prev?.xp ?? Math.max(0, Math.round(stateRef.current.meta.xp ?? 0)),
+        };
+        saveCachedProfile(next);
+        return next;
+      });
       syncLocalCommunityHandle(handle);
       return { error: null, handle };
     },
@@ -1096,23 +1305,36 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
       if (!validHandle(handle)) {
         return { error: 'Use a handle with 2–20 letters, digits or underscores.' };
       }
-      const { data: target, error: lookupError } = await supabase
-        .from('profiles')
-        .select('id, handle')
-        .eq('handle', handle)
-        .maybeSingle();
-      if (lookupError) return { error: lookupError.message };
-      if (!target) return { error: `No player found with handle @${handle}.` };
-      if (target.id === uid) return { error: 'That’s your own handle. Enter a friend’s instead.' };
+      try {
+        const { data: target, error: lookupError } = await supabase
+          .from('profiles')
+          .select('id, handle')
+          .eq('handle', handle)
+          .maybeSingle();
+        if (lookupError) {
+          return { error: isNetworkError(lookupError) ? OFFLINE_ACTION_MESSAGE : lookupError.message };
+        }
+        if (!target) return { error: `No player found with handle @${handle}.` };
+        if (target.id === uid) return { error: 'That’s your own handle. Enter a friend’s instead.' };
 
-      const { error } = await supabase.from('friendships').insert({
-        requester_id: uid,
-        addressee_id: target.id as string,
-        status: 'pending',
-      });
-      if (error) {
+        const { error } = await supabase.from('friendships').insert({
+          requester_id: uid,
+          addressee_id: target.id as string,
+          status: 'pending',
+        });
+        if (error) {
+          if (isNetworkError(error)) return { error: OFFLINE_ACTION_MESSAGE };
+          return {
+            error: mapSupabaseError(error, 'Friend request already exists or you are already friends.'),
+          };
+        }
+      } catch (err) {
         return {
-          error: mapSupabaseError(error, 'Friend request already exists or you are already friends.'),
+          error: isNetworkError(err)
+            ? OFFLINE_ACTION_MESSAGE
+            : err instanceof Error
+              ? err.message
+              : 'Unable to send friend request.',
         };
       }
       await refreshFriendshipsFor(uid);
@@ -1125,11 +1347,23 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
     async (friendshipId: string): Promise<{ error: string | null }> => {
       const uid = userIdRef.current;
       if (!supabase || !uid) return { error: 'Sign in to accept friend requests.' };
-      const { error } = await supabase
-        .from('friendships')
-        .update(friendStatusUpdatePayload('accepted'))
-        .eq('id', friendshipId);
-      if (error) return { error: error.message };
+      try {
+        const { error } = await supabase
+          .from('friendships')
+          .update(friendStatusUpdatePayload('accepted'))
+          .eq('id', friendshipId);
+        if (error) {
+          return { error: isNetworkError(error) ? OFFLINE_ACTION_MESSAGE : error.message };
+        }
+      } catch (err) {
+        return {
+          error: isNetworkError(err)
+            ? OFFLINE_ACTION_MESSAGE
+            : err instanceof Error
+              ? err.message
+              : 'Unable to accept friend request.',
+        };
+      }
       await refreshFriendshipsFor(uid);
       return { error: null };
     },
@@ -1140,11 +1374,23 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
     async (friendshipId: string): Promise<{ error: string | null }> => {
       const uid = userIdRef.current;
       if (!supabase || !uid) return { error: 'Sign in to block players.' };
-      const { error } = await supabase
-        .from('friendships')
-        .update(friendStatusUpdatePayload('blocked'))
-        .eq('id', friendshipId);
-      if (error) return { error: error.message };
+      try {
+        const { error } = await supabase
+          .from('friendships')
+          .update(friendStatusUpdatePayload('blocked'))
+          .eq('id', friendshipId);
+        if (error) {
+          return { error: isNetworkError(error) ? OFFLINE_ACTION_MESSAGE : error.message };
+        }
+      } catch (err) {
+        return {
+          error: isNetworkError(err)
+            ? OFFLINE_ACTION_MESSAGE
+            : err instanceof Error
+              ? err.message
+              : 'Unable to block player.',
+        };
+      }
       await refreshFriendshipsFor(uid);
       return { error: null };
     },
@@ -1155,11 +1401,23 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
     async (friendshipId: string): Promise<{ error: string | null }> => {
       const uid = userIdRef.current;
       if (!supabase || !uid) return { error: 'Sign in to remove friends.' };
-      const { error } = await supabase
-        .from('friendships')
-        .delete()
-        .eq('id', friendshipId);
-      if (error) return { error: error.message };
+      try {
+        const { error } = await supabase
+          .from('friendships')
+          .delete()
+          .eq('id', friendshipId);
+        if (error) {
+          return { error: isNetworkError(error) ? OFFLINE_ACTION_MESSAGE : error.message };
+        }
+      } catch (err) {
+        return {
+          error: isNetworkError(err)
+            ? OFFLINE_ACTION_MESSAGE
+            : err instanceof Error
+              ? err.message
+              : 'Unable to remove friend.',
+        };
+      }
       await refreshFriendshipsFor(uid);
       return { error: null };
     },
@@ -1174,36 +1432,55 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
       if (query.scope === 'friends' && !userIdRef.current) {
         return { rows: [], error: null };
       }
+      if (!onlineRef.current || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+        return { rows: [], error: OFFLINE_LEADERBOARD_MESSAGE };
+      }
       const pSince =
         query.period === 'All-time'
           ? null
           : new Date(since(query.period, Date.now(), query.weekStartsMonday)).toISOString();
 
-      const { data, error } = await supabase.rpc('get_leaderboard', {
-        p_mode: query.mode,
-        p_duration: query.duration === 'all' ? null : query.duration,
-        p_preset: query.preset || null,
-        p_since: pSince,
-        p_scope: query.scope,
-        p_limit: 100,
-      });
+      try {
+        const { data, error } = await supabase.rpc('get_leaderboard', {
+          p_mode: query.mode,
+          p_duration: query.duration === 'all' ? null : query.duration,
+          p_preset: query.preset || null,
+          p_since: pSince,
+          p_scope: query.scope,
+          p_limit: 100,
+        });
 
-      if (error) return { rows: [], error: error.message };
-      const rows = ((data ?? []) as RpcLeaderboardRow[]).map((row) => ({
-        rank: Number(row.rank),
-        userId: row.user_id,
-        handle: row.handle,
-        mode: row.mode,
-        startedAt: row.started_at,
-        durationMs: row.duration_ms,
-        untimed: row.untimed,
-        durationSeconds: row.duration_seconds,
-        preset: row.preset,
-        solvedCount: row.solved_count,
-        avgMs: row.avg_ms,
-        ppm: Number(row.ppm),
-      }));
-      return { rows, error: null };
+        if (error) {
+          return {
+            rows: [],
+            error: isNetworkError(error) ? OFFLINE_LEADERBOARD_MESSAGE : error.message,
+          };
+        }
+        const rows = ((data ?? []) as RpcLeaderboardRow[]).map((row) => ({
+          rank: Number(row.rank),
+          userId: row.user_id,
+          handle: row.handle,
+          mode: row.mode,
+          startedAt: row.started_at,
+          durationMs: row.duration_ms,
+          untimed: row.untimed,
+          durationSeconds: row.duration_seconds,
+          preset: row.preset,
+          solvedCount: row.solved_count,
+          avgMs: row.avg_ms,
+          ppm: Number(row.ppm),
+        }));
+        return { rows, error: null };
+      } catch (err) {
+        return {
+          rows: [],
+          error: isNetworkError(err)
+            ? OFFLINE_LEADERBOARD_MESSAGE
+            : err instanceof Error
+              ? err.message
+              : 'Unable to load leaderboard.',
+        };
+      }
     },
     [],
   );

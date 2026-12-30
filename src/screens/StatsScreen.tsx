@@ -18,6 +18,7 @@ import type {
   Operation,
   PracticeSetup,
 } from '../engine/types';
+import { useCloudSync } from '../state/cloudSync';
 import { useArithmaStore } from '../state/store';
 
 const MASTERED_THRESHOLD = 80;
@@ -50,6 +51,7 @@ interface StatsScreenProps {
 
 export function StatsScreen({ onGoSprint, onLaunchPractice, onDrill }: StatsScreenProps) {
   const { state, updatePrefs } = useArithmaStore();
+  const cloud = useCloudSync();
   const { studio } = state.prefs;
   const [showCustomPBs, setShowCustomPBs] = useState(studio.expandPBs);
   const [showTrickBreakdown, setShowTrickBreakdown] = useState(studio.expandMastery);
@@ -130,7 +132,12 @@ export function StatsScreen({ onGoSprint, onLaunchPractice, onDrill }: StatsScre
           <div>
             <h1 className="text-3xl font-semibold tracking-tight">Statistics</h1>
             <p className="mt-1 text-xs text-muted">
-              {state.runs.length} saved {state.runs.length === 1 ? 'run' : 'runs'} · {cleanRate !== null ? `${cleanRate}% clean practice solves` : 'Local profile'}
+              {state.runs.length} saved {state.runs.length === 1 ? 'run' : 'runs'} ·{' '}
+              {cloud.user
+                ? `${cleanRate !== null ? `${cleanRate}% clean practice solves · ` : ''}${cloud.profile?.handle ? `@${cloud.profile.handle}` : 'Cloud profile'}`
+                : cleanRate !== null
+                  ? `${cleanRate}% clean practice solves`
+                  : 'Local profile'}
             </p>
           </div>
           <nav aria-label="Statistics sections" className="flex flex-wrap gap-1 sm:gap-2">

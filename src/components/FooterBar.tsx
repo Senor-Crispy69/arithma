@@ -29,14 +29,17 @@ export function FooterBar({ onTheme, onSound, onCommands, onHelp, children }: Fo
   let statusText = offline ? 'Offline · Local only' : 'Local profile';
   let statusDot = 'bg-success';
   if (cloud.user) {
-    if (offline || cloud.syncStatus === 'offline-queued' || cloud.syncStatus === 'offline-local') {
+    if (cloud.syncStatus === 'offline-queued') {
+      statusText = cloud.queuedCount > 0 ? `Offline · ${cloud.queuedCount} queued` : 'Offline · Local only';
+      statusDot = 'bg-warn';
+    } else if (offline || cloud.syncStatus === 'offline-local') {
       statusText = cloud.queuedCount > 0 ? `Offline · ${cloud.queuedCount} queued` : 'Offline · Local only';
       statusDot = 'bg-warn';
     } else if (cloud.syncStatus === 'syncing') {
       statusText = 'Syncing…';
       statusDot = 'bg-accent';
     } else if (cloud.syncStatus === 'error') {
-      statusText = 'Sync error';
+      statusText = cloud.queuedCount > 0 ? `Sync error · ${cloud.queuedCount} queued` : 'Sync error';
       statusDot = 'bg-danger';
     } else {
       statusText = cloud.profile?.handle ? `Synced · @${cloud.profile.handle}` : 'Synced';
