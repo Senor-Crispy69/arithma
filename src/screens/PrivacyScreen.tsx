@@ -50,10 +50,10 @@ export function PrivacyScreen({ onBack }: { onBack: () => void }) {
             interactions. Our primary goals in processing this information include:
           </p>
           <ul className={listClass}>
-            <li>Enhancing the user experience on our platform by understanding customer needs and preferences.</li>
-            <li>Providing timely support and responding to inquiries or service requests.</li>
-            <li>Improving our products and services to meet the evolving demands of our users.</li>
-            <li>Conducting necessary business operations, such as billing and account management.</li>
+            <li>Enhancing the user experience on our platform by remembering your training preferences and settings.</li>
+            <li>Providing timely support and responding to inquiries or deletion requests.</li>
+            <li>Improving Arithma’s mental-math training protocols and syncing reliability.</li>
+            <li>Managing optional cloud accounts, leaderboards, and friendships.</li>
           </ul>
           <p className={bodyClass}>
             It is our policy to process personal information with the utmost respect for privacy and
@@ -72,9 +72,9 @@ export function PrivacyScreen({ onBack }: { onBack: () => void }) {
             </li>
           </ul>
           <p className={bodyClass}>
-            Your privacy is our priority. We are committed to processing your personal information
-            transparently and with your safety in mind, including with third-party services that
-            process personal information on our behalf.
+            Your privacy is our priority. Arithma is free to use, contains no advertising, and does
+            not run third-party marketing trackers. We collaborate only with essential
+            infrastructure providers required to host the app and provide optional account sync.
           </p>
         </section>
 
@@ -100,8 +100,6 @@ export function PrivacyScreen({ onBack }: { onBack: () => void }) {
             leaderboard, or when you directly provide information to us:
           </p>
           <ul className={listClass}>
-            <li><strong className="text-text">Browsing history</strong></li>
-            <li><strong className="text-text">Device ID</strong></li>
             <li>
               <strong className="text-text">Authentication account:</strong> your unique user ID,
               email address, display name, username, and profile picture (avatar URL) provided by
@@ -224,21 +222,25 @@ export function PrivacyScreen({ onBack }: { onBack: () => void }) {
         </section>
 
         <section className={cardClass}>
-          <h2 className="text-lg font-semibold text-text">Cookies and tracking technologies</h2>
+          <h2 className="text-lg font-semibold text-text">Cookies and local storage</h2>
           <p className={bodyClass}>
-            We are transparent about cookies and tracking technologies on
-            arithma.officialdobo.xyz:
+            Arithma does not use advertising, targeting, or third-party analytics cookies, and does
+            not display a cookie consent banner because only strictly necessary browser storage is
+            used:
           </p>
           <ul className={listClass}>
-            <li><strong className="text-text">Essential cookies:</strong> necessary for authentication and security.</li>
-            <li><strong className="text-text">Performance and analytics cookies:</strong> help us understand site usage and errors.</li>
-            <li><strong className="text-text">Functional cookies:</strong> remember your preferences and personalization.</li>
-            <li><strong className="text-text">Advertising and targeting cookies:</strong> deliver relevant advertisements and measure campaign effectiveness.</li>
+            <li>
+              <strong className="text-text">Essential local storage (offline-first):</strong> stores
+              your training runs, personal bests, mastery records, themes, studio settings, and
+              local friend snapshots directly in your browser.
+            </li>
+            <li>
+              <strong className="text-text">Essential session storage (signed in only):</strong>{' '}
+              stores your Supabase Auth session token (PKCE flow), cached{' '}
+              <code className="font-mono text-text">@handle</code>, and offline sync queue so you
+              stay signed in and your runs upload when you reconnect.
+            </li>
           </ul>
-          <p className={bodyClass}>
-            Upon your first visit, you may accept all cookies, reject non-essential cookies, or
-            customize your preferences where applicable.
-          </p>
           <h3 className={subheadClass}>International data transfers</h3>
           <p className={bodyClass}>
             Personal information may be transferred outside your country of residence in compliance
@@ -283,7 +285,10 @@ export function PrivacyScreen({ onBack }: { onBack: () => void }) {
           <h3 className={subheadClass}>E. Right to Limit</h3>
           <p className={bodyClass}>You can request us to limit the use of your sensitive personal information to providing the services you requested.</p>
           <h3 className={subheadClass}>F. Right to Opt-Out</h3>
-          <p className={bodyClass}>Arithma does not sell or share personal information.</p>
+          <p className={bodyClass}>
+            Arithma does not sell or share personal information for cross-context behavioral
+            advertising.
+          </p>
           <h3 className={subheadClass}>G. Right to Non-Discrimination</h3>
           <p className={bodyClass}>You have the right to be protected from discrimination for exercising your rights.</p>
           <h3 className={subheadClass}>H. Submitting requests</h3>
@@ -297,8 +302,8 @@ export function PrivacyScreen({ onBack }: { onBack: () => void }) {
           </p>
           <h3 className={subheadClass}>J. Sensitive data and/or biometric data</h3>
           <p className={bodyClass}>
-            We only process sensitive personal data with prior consent and for disclosed purposes.
-            Withdraw consent anytime at{' '}
+            Arithma does not collect sensitive personal data (such as Social Security numbers or
+            genetic data) or biometric data. If you ever have questions, email{' '}
             <a href="mailto:malcolm.baldwin622@gmail.com" className={linkClass}>
               malcolm.baldwin622@gmail.com
             </a>
