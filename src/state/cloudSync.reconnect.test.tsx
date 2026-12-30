@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { FooterBar } from '../components/FooterBar';
 import { DEFAULT_SPRINT_CONFIG } from '../engine/sprint';
 import type { SprintSummary } from '../engine/types';
-import { CloudSyncProvider, readSyncQueue } from './cloudSync';
+import { CloudSyncProvider, LAST_SYNCED_USER_KEY, readSyncQueue } from './cloudSync';
+import { createDefaultState, persistStateImmediate, STORAGE_KEYS } from './storage';
 import { ArithmaStoreProvider, useArithmaStore } from './store';
 
 const runsUpsertSpy = vi.fn<
@@ -195,5 +196,44 @@ describe('cloudSync reconnect flush', () => {
     });
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(runsUpsertSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not copy or upload a previous account’s local runs when switching accounts', async () => {
+    const prevState = createDefaultState();
+    prevState.runs = [
+      {
+        id: 'other-user-run-1',
+        mode: 'sprint',
+        startedAt: '2026-12-30T16:00:00.000Z',
+        durationMs: 30_000,
+        configLabel: '30s • + − × ÷ • Standard',
+        solvedCount: 15,
+        avgMs: 2000,
+        isPB: true,
+        xp: 50,
+      },
+    ];
+    persistStateImmediate(prevState);
+    localStorage.setItem(LAST_SYNCED_USER_KEY, 'other-user');
+
+    render(
+      <ArithmaStoreProvider>
+        <CloudSyncProvider>
+          <FooterBar
+            onTheme={vi.fn()}
+            onSound={vi.fn()}
+            onCommands={vi.fn()}
+            onHelp={vi.fn()}
+          >
+            <span>Motion</span>
+          </FooterBar>
+        </CloudSyncProvider>
+      </ArithmaStoreProvider>,
+    );
+
+    expect(await screen.findByText('Synced · @alice_math')).toBeVisible();
+    expect(runsUpsertSpy).toHaveBeenCalledTimes(0);
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEYS.runs) ?? '[]')).toEqual([]);
+    expect(localStorage.getItem(LAST_SYNCED_USER_KEY)).toBe('u1');
   });
 });

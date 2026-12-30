@@ -52,8 +52,9 @@ import type {
   TrickId,
   TrickMasteryRecord,
 } from '../engine/types';
-import { normalizeHandle, readCommunity, saveCommunity, validHandle } from './community';
+import { clearCommunity, normalizeHandle, readCommunity, saveCommunity, validHandle } from './community';
 import {
+  createDefaultState,
   validateActivityMap,
   validateMasteryRecord,
   validateMeta,
@@ -75,6 +76,7 @@ import {
 
 export const SYNC_QUEUE_KEY = 'arithma.v1.syncQueue';
 export const CLOUD_PROFILE_KEY = 'arithma.v1.cloudProfile';
+export const LAST_SYNCED_USER_KEY = 'arithma.v1.lastSyncedUserId';
 export const OFFLINE_LEADERBOARD_MESSAGE =
   "You're offline. Cloud scores will load when you reconnect.";
 export const OFFLINE_ACTION_MESSAGE =
@@ -348,6 +350,34 @@ export function saveCachedProfile(profile: CloudProfile): void {
 export function clearCachedProfile(): void {
   try {
     localStorage.removeItem(CLOUD_PROFILE_KEY);
+  } catch {
+    // Ignore storage failures
+  }
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function readLastSyncedUserId(): string | null {
+  try {
+    const value = localStorage.getItem(LAST_SYNCED_USER_KEY);
+    return value && value.length > 0 ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function saveLastSyncedUserId(userId: string): void {
+  try {
+    localStorage.setItem(LAST_SYNCED_USER_KEY, userId);
+  } catch {
+    // Ignore storage failures
+  }
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function clearLastSyncedUserId(): void {
+  try {
+    localStorage.removeItem(LAST_SYNCED_USER_KEY);
   } catch {
     // Ignore storage failures
   }
@@ -934,6 +964,14 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
       }
       pulledSuccessfully = true;
 
+      const prevSyncedUserId = readLastSyncedUserId();
+      const switchingAccounts = Boolean(prevSyncedUserId && prevSyncedUserId !== uid);
+
+      if (switchingAccounts) {
+        clearCommunity();
+        clearSyncQueue();
+      }
+
       const loadedProfile: CloudProfile = profileRes.data
         ? {
             id: profileRes.data.id as string,
@@ -942,8 +980,9 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
           }
         : { id: uid, handle: null, xp: 0 };
 
-      // Silently seed cloud handle from local handle only when cloud handle is still unset.
-      if (!loadedProfile.handle) {
+      // Silently seed cloud handle from local handle only when cloud handle is still unset
+      // and we are not switching from another signed-in account.
+      if (!loadedProfile.handle && !switchingAccounts) {
         const localHandle = normalizeHandle(readCommunity()?.handle ?? '');
         if (validHandle(localHandle)) {
           const claimRes = await supabase
@@ -954,7 +993,7 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
             loadedProfile.handle = localHandle;
           }
         }
-      } else {
+      } else if (loadedProfile.handle) {
         syncLocalCommunityHandle(loadedProfile.handle);
       }
 
@@ -974,8 +1013,8 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
       });
 
       const remoteRow = (stateRes.data as CloudSyncStateRow | null) ?? null;
-      const queue = readSyncQueue();
-      const localSnapshot = stateRef.current;
+      const queue = switchingAccounts ? EMPTY_SYNC_QUEUE : readSyncQueue();
+      const localSnapshot = switchingAccounts ? createDefaultState() : stateRef.current;
 
       const merged = mergeSyncState(localSnapshot, {
         blob: parseRemoteBlob(remoteRow),
@@ -992,12 +1031,14 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
         isApplyingRemoteRef.current = false;
       });
 
-      // Push any local or queued runs that aren't already in remoteRuns.
+      // Push any local or queued runs that aren't already in remoteRuns (never when switching accounts).
       const remoteRunIdSet = new Set(remoteRuns.map((r) => r.id));
       const queuedIds = new Set(queue.runs.map((r) => r.id));
-      const runsToUpload = merged.runs.filter(
-        (run) => !remoteRunIdSet.has(run.id) || queuedIds.has(run.id),
-      );
+      const runsToUpload = switchingAccounts
+        ? []
+        : merged.runs.filter(
+            (run) => !remoteRunIdSet.has(run.id) || queuedIds.has(run.id),
+          );
 
       const uploadRes = await uploadRunsWithFallback(uid, runsToUpload);
 
@@ -1013,6 +1054,7 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
 
       loadedProfile.xp = nextXp;
       saveCachedProfile(loadedProfile);
+      saveLastSyncedUserId(uid);
       setProfile(loadedProfile);
 
       const remainingRuns = queue.runs.filter((r) => !uploadRes.uploadedIds.has(r.id));

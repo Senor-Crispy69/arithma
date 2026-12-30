@@ -34,7 +34,7 @@
         line-height: 1.65;
       }
       main {
-        max-width: 48rem;
+        max-width: 52rem;
         margin: 0 auto;
         padding: 2.5rem 1.25rem 4rem;
       }
@@ -43,20 +43,38 @@
         padding-bottom: 1.25rem;
         margin-bottom: 2rem;
       }
+      .header-row {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 0.5rem 1rem;
+      }
       h1 {
         margin: 0.5rem 0 0.25rem;
         font-size: clamp(1.75rem, 4vw, 2.5rem);
         letter-spacing: -0.03em;
       }
       h2 {
-        margin-top: 2rem;
-        font-size: 1.2rem;
+        margin: 0 0 0.75rem;
+        font-size: 1.25rem;
         letter-spacing: -0.015em;
+      }
+      h3 {
+        margin: 1.25rem 0 0.5rem;
+        font-size: 1rem;
       }
       p,
       li {
         color: var(--text);
         font-size: 0.96rem;
+        overflow-wrap: anywhere;
+      }
+      p {
+        margin: 0 0 0.75rem;
+      }
+      p:last-child {
+        margin-bottom: 0;
       }
       .muted {
         color: var(--muted);
@@ -76,11 +94,46 @@
         text-underline-offset: 2px;
       }
       ul {
+        margin: 0 0 0.75rem;
         padding-left: 1.25rem;
+      }
+      ul:last-child {
+        margin-bottom: 0;
+      }
+      li + li {
+        margin-top: 0.4rem;
       }
       code {
         font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
         font-size: 0.88em;
+      }
+      .meta-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem 1.25rem;
+        margin-top: 0.75rem;
+      }
+      .meta-group {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+        font-size: 0.8125rem;
+        color: var(--muted);
+      }
+      footer {
+        margin-top: 2rem;
+        padding: 1.5rem 0;
+        border-top: 1px solid var(--border);
+        border-bottom: 1px solid var(--border);
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: center;
+        gap: 0.75rem 1.25rem;
+        font-size: 0.875rem;
+        color: var(--muted);
       }
     </style>
   </head>
@@ -88,36 +141,91 @@
     <main>
       <header>
         <p class="muted"><a href="https://arithma.officialdobo.xyz/">← Back to Arithma</a></p>
-        <h1>Privacy Policy</h1>
-        <p class="muted">Effective date: December 30, 2026 · Arithma — Tactile Mental-Math Studio</p>
+        <div class="header-row">
+          <h1>Privacy Policy</h1>
+          <p class="muted">Effective Date: 30/12/2026, 23:08:36</p>
+        </div>
+        <div class="meta-bar">
+          <p class="muted">Arithma — Tactile Mental-Math Studio (arithma.officialdobo.xyz)</p>
+          <div class="meta-group">
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path d="M4 11L4.5 7.5H2L6.5 1H7.5L7 5H10L5 11H4Z" fill="currentColor" />
+            </svg>
+            <span>Powered by <strong><a href="https://www.cookiebot.com/us/privacy-policy-generator/" target="_blank" rel="noreferrer">Cookiebot</a></strong></span>
+          </div>
+        </div>
       </header>
 
-      <section>
+      <section class="card">
+        <h2>Introduction and organizational info</h2>
         <p>
-          Arithma is an offline-first mental-math training studio. You can use all core drills,
-          trick libraries, local statistics, and invite-code comparisons without creating an
-          account. Optional cloud sync and leaderboards are provided when you choose to sign in
-          with Google or GitHub.
+          We, at Arithma, are dedicated to serving our customers and contacts to the best of our
+          abilities. Part of our commitment involves the responsible management of personal
+          information collected through our website arithma.officialdobo.xyz, and any related
+          interactions. Our primary goals in processing this information include:
+        </p>
+        <ul>
+          <li>Enhancing the user experience on our platform by understanding customer needs and preferences.</li>
+          <li>Providing timely support and responding to inquiries or service requests.</li>
+          <li>Improving our products and services to meet the evolving demands of our users.</li>
+          <li>Conducting necessary business operations, such as billing and account management.</li>
+        </ul>
+        <p>
+          It is our policy to process personal information with the utmost respect for privacy and
+          security. We adhere to all relevant regulations and guidelines to ensure that the data we
+          handle is protected against unauthorized access, disclosure, alteration, and destruction.
+          Our practices are designed to safeguard the confidentiality and integrity of your personal
+          information, while enabling us to deliver the services you trust us with.
+        </p>
+        <ul>
+          <li>
+            We do not have a designated Data Protection Officer (DPO) but remain fully committed to
+            addressing your privacy concerns. Should you have any questions or require further
+            information about how we manage personal information, please feel free to contact us at
+            <a href="mailto:malcolm.baldwin622@gmail.com">malcolm.baldwin622@gmail.com</a> or
+            +1 6106393868.
+          </li>
+        </ul>
+        <p>
+          Your privacy is our priority. We are committed to processing your personal information
+          transparently and with your safety in mind. This commitment extends to our collaboration
+          with third-party services that may process personal information on our behalf, such as in
+          the case of sending invoices. Rest assured, all activities are conducted in strict
+          compliance with applicable privacy laws.
         </p>
       </section>
 
       <section class="card">
-        <h2>1. Offline-First Local Storage (Signed Out)</h2>
+        <h2>Scope and application</h2>
         <p>
-          When you train without signing in, your runs, personal bests, mastery records, theme
-          preferences, settings, and local friend snapshots are stored exclusively in your browser’s
-          <code>localStorage</code>. None of this data is transmitted to Arithma servers while you
-          are signed out.
+          Our privacy policy is designed to protect the personal information of all our
+          stakeholders, including website visitors, registered users, and customers. Whether you
+          are just browsing our website arithma.officialdobo.xyz, using our services as a registered
+          user, or engaging with us as a valued customer, we ensure that your personal data is
+          processed with the highest standards of privacy and security. This policy outlines our
+          practices and your rights related to personal information.
+        </p>
+        <p>
+          Arithma is an offline-first mental-math training studio. You can use all core drills,
+          trick libraries, local statistics, and invite-code comparisons without creating an
+          account. While signed out, your runs, personal bests, mastery records, theme preferences,
+          settings, and local friend snapshots stay exclusively in your browser’s
+          <code>localStorage</code>.
         </p>
       </section>
 
-      <section>
-        <h2>2. Data Stored When You Sign In</h2>
+      <section class="card">
+        <h2>Data collection and processing</h2>
         <p>
-          If you choose to sign in using Google or GitHub OAuth via Supabase Auth, Arithma processes
-          and stores:
+          Our commitment to transparency and data protection extends to how we collect and use your
+          personal information. We gather personal data through various interactions, including but
+          not limited to, when you utilize our services or products such as sprints, statistics and
+          the leaderboard, or directly provide information to us.
         </p>
+        <p>The following list details the types of personal information we may process:</p>
         <ul>
+          <li><strong>Browsing history</strong></li>
+          <li><strong>Device ID</strong></li>
           <li>
             <strong>Authentication account:</strong> your unique user ID, email address, display
             name, username, and profile picture (avatar URL) provided by Google or GitHub during
@@ -126,12 +234,12 @@
           </li>
           <li>
             <strong>Public leaderboard profile:</strong> the optional <code>@handle</code> you
-            choose and your total XP. Your email address is never shown on leaderboards.
+            choose and your total XP. Completed scored runs appear on leaderboards only after you
+            claim a handle.
           </li>
           <li>
             <strong>Completed run summaries:</strong> protocol, duration, preset label, solved
-            count, average solve time, and timestamp. Completed scored runs appear on leaderboards
-            only if you have claimed a <code>@handle</code>.
+            count, average solve time, and timestamp.
           </li>
           <li>
             <strong>Friendships:</strong> friend requests, accepted connections, and blocks
@@ -143,10 +251,35 @@
             (<code>run_replays</code>).
           </li>
         </ul>
+        <p>
+          Please note, that we only process information that is essential for delivering our
+          services, complying with legal obligations, or enhancing your user experience. Here are
+          the key ways in which we use the personal information collected:
+        </p>
+        <ul>
+          <li><strong>Authentication and security</strong></li>
+          <li><strong>Customizing and adapting user experience</strong></li>
+        </ul>
       </section>
 
-      <section>
-        <h2>3. Strict Privacy for Keystrokes &amp; Personal Settings</h2>
+      <section class="card">
+        <h2>Data storage and protection</h2>
+        <h3>Data storage</h3>
+        <ul>
+          <li>
+            Personal information is stored in secure servers located in the following locations:
+            United States. For services that require international data transfer, we ensure that
+            such transfers comply with all applicable laws and maintain data protection standards
+            equivalent to those in our primary location.
+          </li>
+          <li>
+            Data hosting partners: We partner with reputable data hosting providers committed to
+            using state-of-the-art security measures, including Vercel (static hosting), Supabase
+            (authentication and PostgreSQL storage), and Google or GitHub OAuth when you choose to
+            sign in.
+          </li>
+        </ul>
+        <h3>Strict privacy for keystrokes &amp; personal settings</h3>
         <p>
           Keystroke timing replays (<code>run_replays</code>) and studio state
           (<code>user_sync_state</code>) are protected by PostgreSQL Row-Level Security (RLS) so
@@ -155,41 +288,188 @@
         </p>
       </section>
 
-      <section>
-        <h2>4. Processors, Tracking &amp; Data Sharing</h2>
-        <p>Arithma does not run third-party advertising trackers and does not sell user data.</p>
-        <ul>
-          <li><strong>Vercel:</strong> hosts and delivers the static web application.</li>
-          <li><strong>Supabase:</strong> provides authentication and PostgreSQL cloud storage.</li>
-          <li><strong>Google / GitHub OAuth:</strong> handles optional account sign-in when selected.</li>
-        </ul>
+      <section class="card">
+        <h2>Data processing agreements</h2>
+        <p>
+          When we share your data with third-party service providers, we do so under the protection
+          of Data Processing Agreements (DPAs) that ensure your information is managed in accordance
+          with GDPR and other relevant data protection laws. These agreements mandate that third
+          parties implement adequate technical and organizational measures to ensure the security of
+          your data.
+        </p>
+        <h3>Transparency and control</h3>
+        <p>
+          We believe in transparency and providing you with control over your personal information.
+          You will always be informed about any significant changes to our sharing practices, and
+          where applicable, you will have the option to consent to such changes. For any queries or
+          concerns about how we share and disclose personal information, please reach out to us at
+          <a href="mailto:malcolm.baldwin622@gmail.com">malcolm.baldwin622@gmail.com</a> or
+          +1 6106393868.
+        </p>
       </section>
 
-      <section>
-        <h2>5. Export, Reset &amp; Account Deletion</h2>
+      <section class="card">
+        <h2>User rights and choices</h2>
+        <p>
+          At Arithma, we recognize and respect your rights regarding your personal information, in
+          accordance with the General Data Protection Regulation (GDPR) and other applicable data
+          protection laws. Below is an overview of your rights and how you can exercise them:
+        </p>
         <ul>
+          <li><strong>Right of access</strong> (<a href="https://gdpr.eu/article-15-right-of-access/" target="_blank" rel="noreferrer">Art. 15 GDPR</a>): You have the right to request access to the personal information we hold about you and to obtain information about how we process it.</li>
+          <li><strong>Right to rectification</strong> (<a href="https://gdpr.eu/article-16-right-to-rectification/" target="_blank" rel="noreferrer">Art. 16 GDPR</a>): If you believe that any personal information we hold about you is incorrect or incomplete, you have the right to request its correction or completion.</li>
+          <li><strong>Right to erasure ('right to be forgotten')</strong> (<a href="https://gdpr.eu/article-17-right-to-be-forgotten/" target="_blank" rel="noreferrer">Art. 17 GDPR</a>): You have the right to request the deletion of your personal information when it is no longer necessary for the purposes for which it was collected, among other circumstances.</li>
+          <li><strong>Right to restriction of processing</strong> (<a href="https://gdpr.eu/article-18-right-to-restriction-of-processing/" target="_blank" rel="noreferrer">Art. 18 GDPR</a>): You have the right to request that we restrict the processing of your personal information under certain conditions.</li>
+          <li><strong>Right to data portability</strong> (<a href="https://gdpr.eu/article-20-right-to-data-portability/" target="_blank" rel="noreferrer">Art. 20 GDPR</a>): You have the right to receive your personal information in a structured, commonly used, and machine-readable format and to transmit those data to another controller.</li>
+          <li><strong>Right to object</strong> (<a href="https://gdpr.eu/article-21-right-to-object/" target="_blank" rel="noreferrer">Art. 21 GDPR</a>): You have the right to object to the processing of your personal information, under certain conditions, including processing for direct marketing.</li>
+          <li><strong>Right to withdraw consent</strong> (<a href="https://gdpr.eu/article-7-how-to-get-consent-to-collect-personal-data/" target="_blank" rel="noreferrer">Art. 7(3) GDPR</a>): Where the processing of your personal information is based on your consent, you have the right to withdraw that consent at any time without affecting the lawfulness of processing based on consent before its withdrawal.</li>
+          <li><strong>Right to lodge a complaint</strong> (<a href="https://gdpr.eu/article-77-data-subjects-right-to-lodge-a-complaint/" target="_blank" rel="noreferrer">Art. 77 GDPR</a>): You have the right to lodge a complaint with a supervisory authority if you believe our processing of your personal information violates applicable data protection laws.</li>
+        </ul>
+        <h3>Export, reset &amp; account deletion</h3>
+        <ul>
+          <li><strong>Export:</strong> open <strong>Stats → Archive</strong> in Arithma to download your history as JSON or CSV at any time.</li>
+          <li><strong>Reset local data:</strong> open <strong>Settings → Data &amp; sync</strong> to permanently clear runs, records, and settings stored on your device.</li>
+          <li><strong>Sign out:</strong> open <strong>Settings → Data &amp; sync</strong> to end your active session and clear the local offline sync queue.</li>
           <li>
-            <strong>Export:</strong> open <strong>Stats → Archive</strong> in Arithma to download
-            your history as JSON or CSV at any time.
-          </li>
-          <li>
-            <strong>Reset local data:</strong> open <strong>Settings → Data &amp; sync</strong> to
-            permanently clear runs, records, and settings stored on your device.
-          </li>
-          <li>
-            <strong>Sign out:</strong> open <strong>Settings → Data &amp; sync</strong> to end your
-            active session and clear the local offline sync queue.
-          </li>
-          <li>
-            <strong>Delete cloud account:</strong> remove your account and associated cloud records
-            (which cascade-delete across profiles, runs, replays, sync state, and friendships) by
-            opening a deletion request on the public
-            <a href="https://github.com/Senor-Crispy69/arithma/issues">Arithma GitHub repository issue tracker</a>
-            or contacting the site owner via the domain listed on
-            <a href="https://arithma.officialdobo.xyz/">arithma.officialdobo.xyz</a>.
+            <strong>Delete cloud account:</strong> contact us at
+            <a href="mailto:malcolm.baldwin622@gmail.com">malcolm.baldwin622@gmail.com</a> or open
+            a deletion request on the public
+            <a href="https://github.com/Senor-Crispy69/arithma/issues" target="_blank" rel="noreferrer">Arithma GitHub repository issue tracker</a>.
+            Deletion cascades across profiles, runs, replays, sync state, and friendships.
           </li>
         </ul>
+        <h3>Exercising your rights</h3>
+        <p>
+          To exercise any of these rights, please contact us at
+          <a href="mailto:malcolm.baldwin622@gmail.com">malcolm.baldwin622@gmail.com</a> or
+          +1 6106393868. We will respond to your request in accordance with applicable data
+          protection laws and within the timeframes stipulated by those laws. Please note, in some
+          cases, we may need to verify your identity as part of the process to ensure the security
+          of your personal information.
+        </p>
       </section>
+
+      <section class="card">
+        <h2>Cookies and tracking technologies</h2>
+        <p>
+          At Arithma, we value your privacy and are committed to being transparent about our use of
+          cookies and other tracking technologies on our website arithma.officialdobo.xyz. These
+          technologies play a crucial role in ensuring the smooth operation of our digital
+          platforms, enhancing your user experience, and providing insights that help us improve.
+        </p>
+        <h3>Understanding cookies and tracking technologies</h3>
+        <p>
+          Cookies are small data files placed on your device that enable us to remember your
+          preferences and collect information about your website usage. Tracking technologies, such
+          as web beacons and pixel tags, help us understand how you interact with our site and which
+          pages you visit.
+        </p>
+        <h3>How we use these technologies</h3>
+        <ul>
+          <li>Essential cookies: Necessary for the website's functionality, such as authentication and security. They do not require consent.</li>
+          <li>Performance and analytics cookies: These collect information about how visitors use our website, which pages are visited most frequently, and if error messages are received from web pages. These cookies help us improve our website.</li>
+          <li>Functional cookies: Enable the website to provide enhanced functionality and personalization, like remembering your preferences.</li>
+          <li>Advertising and targeting cookies: Used to deliver advertisements more relevant to you and your interests. They are also used to limit the number of times you see an advertisement and help measure the effectiveness of the advertising campaign.</li>
+        </ul>
+        <h3>Your choices and consent</h3>
+        <p>Upon your first visit, our website will present you with a cookie consent banner, where you can:</p>
+        <ul>
+          <li>Accept all cookies: Consent to the use of all cookies and tracking technologies.</li>
+          <li>Reject non-essential cookies: Only essential cookies will be used to provide you with necessary website functions.</li>
+          <li>Customize your preferences: Choose which categories of cookies you wish to allow.</li>
+        </ul>
+        <h3>International data transfers</h3>
+        <p>
+          At Arithma, we may transfer your personal information to locations outside of your country
+          of residence, including to countries that may have different data protection laws than
+          those in your jurisdiction. We want to assure you that any such transfers are conducted
+          with the utmost care and in compliance with applicable data protection regulations,
+          including the General Data Protection Regulation (GDPR).
+        </p>
+      </section>
+
+      <section class="card">
+        <h2>Compliance with United States privacy laws</h2>
+        <p>
+          To appeal a decision we may make regarding your request, please contact us within 60 days
+          of receiving our response by submitting your request through the link on our website or by
+          using one of the following methods:<br />
+          Email: <a href="mailto:malcolm.baldwin622@gmail.com">malcolm.baldwin622@gmail.com</a><br />
+          Phone: +1 6106393868. In your appeal request, please include your original request, the
+          date of our response, and a brief explanation of why you believe our decision was
+          incorrect.
+        </p>
+        <p>For residents of the United States of America the following provisions apply:</p>
+        <h3>A. Individual rights</h3>
+        <p>
+          The California Consumer Privacy Act provides residents of California specific rights
+          regarding their personal information, additional to what has been described before.
+        </p>
+        <h3>B. Right to Know</h3>
+        <p>
+          You may request that we disclose to you what personal information we have collected, used,
+          shared, or sold about you, and why we collected, used, shared, or sold that information.
+          Specifically, you may request the disclosure of:
+        </p>
+        <ul>
+          <li>The categories of personal information collected</li>
+          <li>Specific pieces of personal information collected</li>
+          <li>The categories of sources from which we collected personal information</li>
+          <li>The purposes for which personal information is used</li>
+          <li>The categories of third parties with whom personal information is shared</li>
+          <li>The categories of information that are sold or disclosed to third parties</li>
+        </ul>
+        <h3>C. Right to Delete</h3>
+        <p>You may request that we delete personal information we have collected about you.</p>
+        <h3>D. Right to Correct</h3>
+        <p>You may ask us to correct inaccurate information that we have about you.</p>
+        <h3>E. Right to Limit</h3>
+        <p>
+          You can request us to only use your sensitive personal information (for example, your
+          social security number, your genetic data, etc.) for limited purposes, such as providing
+          you with the services you requested.
+        </p>
+        <h3>F. Right to Opt-Out</h3>
+        <p>
+          Arithma does not sell or share personal information. In case your data is sold or shared
+          you can make use of your right to opt-out of the sale or sharing of personal information
+          by submitting your request through the link on our website.
+        </p>
+        <h3>G. Right to Non-Discrimination</h3>
+        <p>You have the right to be protected from discrimination for exercising your rights.</p>
+        <h3>H. Submitting requests</h3>
+        <p>
+          You may submit your request by sending an email to
+          <a href="mailto:malcolm.baldwin622@gmail.com">malcolm.baldwin622@gmail.com</a> or by phone
+          at +1 6106393868. We will compare the information you submit to us with the information we
+          have in our records to verify your request. We will then respond to your request in
+          accordance with the requirements.
+        </p>
+        <h3>J. Sensitive data and/or biometric data</h3>
+        <p>
+          We only process sensitive personal data with your prior consent and only for specific
+          purposes that are clearly disclosed at the time of collection. You may withdraw your
+          consent at any time by submitting your request through the link on our website or by email
+          to <a href="mailto:malcolm.baldwin622@gmail.com">malcolm.baldwin622@gmail.com</a>.
+        </p>
+      </section>
+
+      <footer>
+        <div class="meta-group">
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+            <path d="M4 11L4.5 7.5H2L6.5 1H7.5L7 5H10L5 11H4Z" fill="currentColor" />
+          </svg>
+          <span>Powered by <strong><a href="https://www.cookiebot.com/us/privacy-policy-generator/" target="_blank" rel="noreferrer">Cookiebot</a></strong></span>
+        </div>
+        <div class="meta-group">
+          <a href="https://www.cookiebot.com/us/free-privacy-policy-generator/" target="_blank" rel="noreferrer">
+            <span>Generate Yours</span>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M10.7833 8.66699H2.66663V7.33366H10.7833L7.04996 3.60033L7.99996 2.66699L13.3333 8.00033L7.99996 13.3337L7.04996 12.4003L10.7833 8.66699Z" fill="currentColor" />
+            </svg>
+          </a>
+        </div>
+      </footer>
     </main>
   </body>
 </html>

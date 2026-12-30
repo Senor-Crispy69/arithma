@@ -515,6 +515,11 @@ export function ArithmaStoreProvider({ children }: { children: ReactNode }) {
 
   const resetAllData = useCallback(() => {
     clearCommunity();
+    try {
+      localStorage.removeItem('arithma.v1.lastSyncedUserId');
+    } catch {
+      // Ignore storage failures
+    }
     dispatch({ type: 'RESET_ALL' });
   }, []);
 

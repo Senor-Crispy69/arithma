@@ -97,12 +97,20 @@ test('privacy policy renders statically and in-app with AA contrast and no overf
   expect(staticText).toContain('display');
   expect(staticText).toContain('username');
   expect(staticText).toContain('profile picture');
+  expect(staticText).toContain('malcolm.baldwin622@gmail.com');
+  expect(staticText).toContain('Cookiebot');
+  expect(staticText).toContain('California Consumer Privacy Act');
+  expect(staticText).not.toContain('/cdn-cgi/');
+  expect(staticText).not.toContain('[email');
 
   for (const [width, height] of [[1440, 900], [375, 667]] as const) {
     await page.setViewportSize({ width, height });
     await page.goto('/#/privacy');
     await expect(page.getByRole('heading', { name: 'Privacy Policy' })).toBeVisible();
     await expect(page.locator('article')).toContainText('display name, username, and profile picture');
+    await expect(page.locator('article')).toContainText('malcolm.baldwin622@gmail.com');
+    await expect(page.locator('article')).toContainText('Cookiebot');
+    await expect(page.locator('article')).toContainText('California Consumer Privacy Act');
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth,
     );
