@@ -1,4 +1,5 @@
 import type { ScreenId } from '../hooks/useHashRoute';
+import { useArithmaStore } from '../state/store';
 import { Icon } from './Icon';
 
 interface TopBarProps {
@@ -23,6 +24,7 @@ const NAV_LINKS: readonly { id: Exclude<ScreenId, 'privacy'>; label: string; des
 ];
 
 export function TopBar({ screen, onNavigate, onOpenSettings, onCommands, onToggleZen, active }: TopBarProps) {
+  const compact = useArithmaStore().state.prefs.studio.landing === 'minimal' && screen === 'home';
   return (
     <header className="shrink-0 border-b border-border/70 bg-bg">
       <div className="stage-px grid h-14 w-full grid-cols-[auto_1fr_auto] items-center gap-2 sm:h-16 xl:grid-cols-[1fr_auto_1fr]">
@@ -40,7 +42,7 @@ export function TopBar({ screen, onNavigate, onOpenSettings, onCommands, onToggl
         </button>
 
         <nav aria-label="Primary navigation" className="flex items-center justify-center gap-0.5 lg:gap-1">
-          {NAV_LINKS.map(({ id, label, desktopOnly }) => (
+          {NAV_LINKS.filter(link => !compact || !link.desktopOnly).map(({ id, label, desktopOnly }) => (
             <button
               type="button"
               key={id}
@@ -51,7 +53,7 @@ export function TopBar({ screen, onNavigate, onOpenSettings, onCommands, onToggl
               onClick={() => onNavigate(id)}
             >
               <Icon name={id} size={17} />
-              <span className="hidden xl:inline">{label}</span>
+              <span className={compact ? 'hidden md:inline' : 'hidden xl:inline'}>{label}</span>
             </button>
           ))}
         </nav>

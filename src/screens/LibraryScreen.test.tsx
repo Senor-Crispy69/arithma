@@ -9,13 +9,21 @@ describe('LibraryScreen', () => {
     window.location.hash = '#/library';
   });
 
-  it('renders all 42 tricks, filters by search query, and generates fresh samples in detail view', async () => {
+  it('renders all 49 tricks with KaTeX formulas, filters by search query, and generates fresh samples in detail view', async () => {
     const user = userEvent.setup();
-    render(<App />);
+    const { container } = render(<App />);
 
-    expect(screen.getAllByTestId('trick-card')).toHaveLength(42);
+    expect(screen.getAllByTestId('trick-card')).toHaveLength(49);
+    expect(container.querySelector('.katex')).not.toBeNull();
 
     const searchInput = screen.getByPlaceholderText(/search tricks/i);
+    await user.type(searchInput, 'Divide by 125');
+    const divCard = screen.getAllByTestId('trick-card');
+    expect(divCard).toHaveLength(1);
+    expect(divCard[0]).toHaveTextContent('Divide by 125');
+    expect(divCard[0]?.querySelector('.katex')).not.toBeNull();
+
+    await user.clear(searchInput);
     await user.type(searchInput, 'Shopkeeper');
 
     const filtered = screen.getAllByTestId('trick-card');

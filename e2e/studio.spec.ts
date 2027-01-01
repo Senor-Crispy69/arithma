@@ -134,6 +134,18 @@ test.describe('Studio Upgrade Suite', () => {
       await viewer.getByRole('button', { name: rate, exact: true }).click();
       await expect(viewer.getByRole('button', { name: rate, exact: true })).toHaveAttribute('aria-pressed', 'true');
     }
+    await viewer.getByRole('button', { name: 'Mistake' }).click();
+    await viewer.getByRole('button', { name: 'Next event' }).click();
+    await expect(viewer.locator('kbd')).toHaveText('⌫');
+    const timeline = viewer.getByRole('slider', { name: 'Replay timeline' });
+    await timeline.press('Home');
+    await viewer.getByRole('button', { name: 'Play', exact: true }).click();
+    await page.clock.runFor(1100);
+    await viewer.getByRole('button', { name: 'Pause', exact: true }).click();
+    expect(Number(await timeline.inputValue())).toBeGreaterThan(4000);
+    await expect(viewer.getByText('2 solved')).toBeVisible();
+    await timeline.press('End');
+    await expect(viewer.getByText('4.0 PPM')).toBeVisible();
     await viewer.getByRole('button', { name: 'Close replay' }).click();
 
     // Stats: Run Analysis SVG overlays, Weakness Finder handoff, and archive Replay

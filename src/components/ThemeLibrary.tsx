@@ -168,7 +168,7 @@ export function ThemeLibrary({ prefs, update, query }: ThemeProps & { query: str
                     <span aria-hidden="true" className="theme-sample" style={{ background: t.bg, color: t.text }}>
                       <span>7 <span style={{ color: t.muted }}>×</span> 8 <b style={{ color: t.accent }}>= 56</b></span>
                     </span>
-                    <span className="theme-name">{theme.name}</span>
+                    <span className="theme-name">{theme.id === 'custom' ? 'Saved custom theme' : theme.name}</span>
                   </button>
                   <button type="button" aria-label={`Favorite ${theme.name}`} aria-pressed={saved}
                     onClick={() => favorite(theme.id)}>
@@ -187,4 +187,3 @@ export function ThemeLibrary({ prefs, update, query }: ThemeProps & { query: str
     </section>
   );
 }
-

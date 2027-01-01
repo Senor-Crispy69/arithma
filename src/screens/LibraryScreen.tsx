@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { MasteryRing } from '../components/MasteryRing';
+import { MathFormula, MathPrompt, MathText } from '../components/MathText';
 import { computeMasteryPercent } from '../engine/mastery';
 import { createRng, type Rng } from '../engine/rng';
 import {
+  ALL_TRICKS,
   TRICKS_BY_FAMILY,
   TRICKS_BY_ID,
   TRICK_FAMILIES,
@@ -86,7 +88,7 @@ export function LibraryScreen({ onPracticeTrick }: LibraryScreenProps) {
         <div>
           <h1 className="text-xl font-bold text-text">Trick Library</h1>
           <p className="mt-0.5 text-xs text-muted">
-            42 mental-math shortcuts organized across 6 algebraic families.
+            {ALL_TRICKS.length} mental-math shortcuts organized across 6 algebraic families.
           </p>
         </div>
 
@@ -117,7 +119,7 @@ export function LibraryScreen({ onPracticeTrick }: LibraryScreenProps) {
               : 'border-border bg-surface text-text hover:border-accent'
           }`}
         >
-          All (42)
+          All ({ALL_TRICKS.length})
         </button>
         {TRICK_FAMILIES.map((fam) => {
           const active = selectedFamily === fam.id;
@@ -134,7 +136,7 @@ export function LibraryScreen({ onPracticeTrick }: LibraryScreenProps) {
               }`}
             >
               <span className="mr-1 font-mono">{fam.operationSymbol}</span>
-              {fam.title} (7)
+              {fam.title} ({TRICKS_BY_FAMILY[fam.id].length})
             </button>
           );
         })}
@@ -173,7 +175,9 @@ export function LibraryScreen({ onPracticeTrick }: LibraryScreenProps) {
                           <h3 className="text-sm font-semibold text-text">{trick.title}</h3>
                           <MasteryRing percent={pct} label={`${trick.title} mastery ${pct}%`} />
                         </div>
-                        <p className="mt-1.5 font-mono text-xs text-accent">{trick.shortFormula}</p>
+                        <div className="mt-2 overflow-x-auto text-xs text-accent">
+                          <MathFormula text={trick.shortFormula} latex={trick.latexFormula} />
+                        </div>
                         <p className="mt-2 text-xs text-muted">{trick.cue}</p>
                       </div>
                       <div className="mt-3 flex items-center justify-between border-t border-border/60 pt-2 text-[11px] text-muted">
@@ -206,7 +210,9 @@ export function LibraryScreen({ onPracticeTrick }: LibraryScreenProps) {
                 <h2 id="trick-detail-title" className="mt-0.5 text-lg font-bold text-text">
                   {activeTrick.title}
                 </h2>
-                <p className="mt-0.5 font-mono text-xs text-muted">{activeTrick.shortFormula}</p>
+                <div className="mt-1 overflow-x-auto text-xs text-muted">
+                  <MathFormula text={activeTrick.shortFormula} latex={activeTrick.latexFormula} />
+                </div>
               </div>
               <button
                 type="button"
@@ -243,11 +249,11 @@ export function LibraryScreen({ onPracticeTrick }: LibraryScreenProps) {
                       className="rounded-lg border border-border bg-bg p-3 text-xs"
                     >
                       <div className="font-mono text-sm font-bold text-text">
-                        {ex.display} = <span className="text-accent">{ex.answer}</span>
+                        <MathPrompt text={ex.display} /> = <span className="text-accent">{ex.answer}</span>
                       </div>
                       <ol className="mt-2 list-decimal space-y-1 pl-4 text-muted">
                         {ex.steps.map((step, idx) => (
-                          <li key={idx}>{step}</li>
+                          <li key={idx}><MathText text={step} /></li>
                         ))}
                       </ol>
                     </div>
@@ -281,7 +287,7 @@ export function LibraryScreen({ onPracticeTrick }: LibraryScreenProps) {
                         data-testid="library-sample-display"
                         className="font-mono text-2xl font-bold tabular-nums text-text"
                       >
-                        {sample.display}
+                        <MathPrompt text={sample.display} />
                         {sampleAnswerShown && (
                           <span className="text-accent"> = {sample.answer}</span>
                         )}
@@ -310,7 +316,7 @@ export function LibraryScreen({ onPracticeTrick }: LibraryScreenProps) {
                     {sampleHintsShown > 0 && (
                       <ol className="mt-2 list-decimal space-y-1 pl-4 text-xs text-muted">
                         {sample.hintSteps.slice(0, sampleHintsShown).map((step, i) => (
-                          <li key={i}>{step}</li>
+                          <li key={i}><MathText text={step} /></li>
                         ))}
                       </ol>
                     )}

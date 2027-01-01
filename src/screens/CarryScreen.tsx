@@ -1,5 +1,6 @@
 import { useCapture, useRunControls, type QuickLaunch } from '../hooks/useRunControls';
 import { AnswerSlot } from '../components/AnswerSlot';
+import { MathFormula, MathPrompt, MathText } from '../components/MathText';
 import { LiveMetrics, RunResults } from '../components/RunResults';
 import {
   useCallback,
@@ -57,6 +58,7 @@ interface CarryDelta {
 }
 
 interface CarrySummaryData {
+  runId: string;
   solvedCount: number;
   cleanCount: number;
   hintsUsed: number;
@@ -172,6 +174,7 @@ export function CarryScreen({
 
   const setupRef = useRef(setup);
   setupRef.current = setup;
+  const activeLaunch = launch?.target.mode === 'carry' && launch.target.setup === setup ? launch : undefined;
 
   useEffect(() => {
     localMasteryRef.current = state.carryMastery;
@@ -203,7 +206,7 @@ export function CarryScreen({
 
   const beginCarryDrill = useCallback(
     (targetSetup: CarrySetup) => {
-      if (!launch?.drill) updatePrefs({ lastCarrySetup: targetSetup });
+      if (!activeLaunch?.drill) updatePrefs({ lastCarrySetup: targetSetup });
       setSetup(targetSetup);
 
       rngRef.current = createRng(readSeedFromUrl());
@@ -238,7 +241,7 @@ export function CarryScreen({
       setElapsedSec(0);
       setPhase('running');
     },
-    [capture, drawNextProblem, updatePrefs, launch],
+    [capture, drawNextProblem, updatePrefs, activeLaunch],
   );
 
   const finishSession = useCallback(() => {
@@ -284,6 +287,7 @@ export function CarryScreen({
     recordPracticeSession(sessionRecord);
     soundEngine.playFinish(state.prefs.sound, false);
     setSummaryData({
+      runId: sessionRecord.id,
       solvedCount: stats.solved,
       cleanCount: stats.clean,
       hintsUsed: stats.hints,
@@ -357,7 +361,7 @@ export function CarryScreen({
   };
 
   useRunControls(capture, {
-    prefs: state.prefs, launch, active: phase === 'running',
+    prefs: state.prefs, launch: activeLaunch, active: phase === 'running',
     restart: () => beginCarryDrill(setupRef.current), finish: finishSession,
     deadline: setup.timed ? setup.durationSeconds * 1000 : undefined,
   }, problem, activeStage === 'split' ? activeBeats[beatIndex]?.promptEquation : undefined);
@@ -836,16 +840,16 @@ export function CarryScreen({
                 </div>
 
                 <div className="mt-3 font-mono text-2xl font-bold tabular-nums text-text">
-                  {revealRecord.problem.display} ={' '}
+                  <MathPrompt text={revealRecord.problem.display} /> ={' '}
                   <span className="text-accent">{revealRecord.problem.answer}</span>
                 </div>
                 <p className="mt-1 text-xs text-muted">
-                  {CARRY_RUNGS_BY_ID[revealRecord.problem.rungId].shortRule}
+                  <MathText text={CARRY_RUNGS_BY_ID[revealRecord.problem.rungId].shortRule} />
                 </p>
 
                 <ol className="mt-3 list-decimal space-y-1 pl-4 font-mono text-xs text-text">
                   {revealRecord.problem.workedSteps.map((step, i) => (
-                    <li key={i}>{step}</li>
+                    <li key={i}><MathText text={step} /></li>
                   ))}
                 </ol>
 
@@ -915,7 +919,7 @@ export function CarryScreen({
                         : 'text-4xl text-text sm:text-7xl'
                     }`}
                   >
-                    {problem.display}
+                    <MathPrompt text={problem.display} />
                   </div>
                 </div>
 
@@ -927,7 +931,7 @@ export function CarryScreen({
                         key={idx}
                         className="font-mono text-xs text-success sm:text-sm"
                       >
-                        ✓ {doneBeat.promptEquation} = {doneBeat.answer}
+                        ✓ <MathFormula text={`${doneBeat.promptEquation} = ${doneBeat.answer}`} />
                       </div>
                     ))}
                     <div
@@ -938,7 +942,7 @@ export function CarryScreen({
                         Beat {beatIndex + 1}/{activeBeats.length} · {currentBeat.label}
                       </div>
                       <div className="mt-0.5 font-mono text-xl font-bold tabular-nums text-text sm:text-3xl">
-                        {currentBeat.promptEquation}{' '}
+                        <MathFormula text={currentBeat.promptEquation} />{' '}
                         <span className="text-accent">=</span>
                       </div>
                     </div>
@@ -978,7 +982,7 @@ export function CarryScreen({
                     {problem.hintSteps.slice(0, hintsShown).map((step, i) => (
                       <li key={i}>
                         <span className="mr-1.5 font-mono text-accent">{i + 1}.</span>
-                        {step}
+                        <MathText text={step} />
                       </li>
                     ))}
                   </ol>
@@ -1056,7 +1060,7 @@ export function CarryScreen({
             </p>
             <h1 className="mt-1 text-2xl font-bold text-text">Carry Summary</h1>
           </div>
-          <RunResults reason={capture.failure} />
+          <RunResults runId={summaryData.runId} reason={capture.failure} />
 
           <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
             <div className="rounded-lg border border-border bg-surface-2 p-3">
@@ -1544,7 +1548,7 @@ export function CarryScreen({
                         className="flex shrink-0 items-center font-mono text-[11px] uppercase tracking-[0.2em] text-muted"
                       >
                         <span className="whitespace-nowrap">
-                          0{rung.order} · {rung.title} — {rung.shortRule}
+                          0{rung.order} · {rung.title} — <MathText text={rung.shortRule} />
                         </span>
                         <span className="mx-6 text-muted">—</span>
                       </span>

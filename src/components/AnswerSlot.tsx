@@ -16,7 +16,9 @@ export function AnswerSlot({ value, children }: { value: string; children: React
       const overflow = input.scrollWidth > input.clientWidth;
       const anchor = overflow ? 0 : align;
       const index = input.readOnly ? value.length : (input.selectionStart ?? value.length);
-      const offset = index - value.length * anchor;
+      // Anchor an empty caret before the example instead of through its center.
+      const width = !value && studio.showPlaceholder ? input.placeholder.length : value.length;
+      const offset = index - width * anchor;
       container.style.setProperty('--caret-origin', `${anchor * 100}%`);
       container.style.setProperty('--caret-position', `calc(${offset} * (1ch + var(--answer-tracking)) - ${input.scrollLeft}px)`);
       container.dataset.selected = String(input.selectionStart !== input.selectionEnd);
@@ -42,4 +44,3 @@ export function AnswerSlot({ value, children }: { value: string; children: React
     </div>
   );
 }
-

@@ -40,7 +40,7 @@ export const TRICK_FAMILIES: readonly TrickFamilyMeta[] = [
   {
     id: 'division',
     title: 'Division',
-    description: 'Doubling ÷5/÷25, repeated halving, zero cancellation, and friendly chunk splits.',
+    description: 'Doubling ÷5/÷15/÷25/÷50/÷75/÷125, halving, factor chains, scaling, and ÷37 repdigits.',
     operationSymbol: '÷',
   },
 ] as const;

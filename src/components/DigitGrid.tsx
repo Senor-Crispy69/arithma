@@ -34,4 +34,3 @@ export function DigitGrid({ onDigit, onBackspace, onClear }: DigitGridProps) {
     </div>
   );
 }
-

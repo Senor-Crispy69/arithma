@@ -308,7 +308,7 @@ interface ArithmaStoreContextValue {
     summary: SprintSummary,
     startedAtIso: string,
     capture: RunCapture,
-  ) => { isPB: boolean };
+  ) => { isPB: boolean; runId: string };
   updateTrickMastery: (trickId: TrickId, nextRecord: TrickMasteryRecord) => void;
   updateFactoringMastery: (
     topicId: FactoringTopicId,
@@ -445,7 +445,7 @@ export function ArithmaStoreProvider({ children }: { children: ReactNode }) {
         runId,
         capture,
       });
-      return { isPB };
+      return { isPB, runId };
     },
     [],
   );
@@ -516,6 +516,7 @@ export function ArithmaStoreProvider({ children }: { children: ReactNode }) {
   const resetAllData = useCallback(() => {
     clearCommunity();
     try {
+      localStorage.removeItem('arithma.v1.syncQueue');
       localStorage.removeItem('arithma.v1.lastSyncedUserId');
     } catch {
       // Ignore storage failures

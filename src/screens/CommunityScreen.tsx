@@ -56,6 +56,46 @@ function rowToScore(row: {
   };
 }
 
+function BestResult({ player, filter, now }: { player: Player; filter: BoardFilter; now: number }) {
+  // A local handle may match a different person's cloud handle. Compare each
+  // participant's scores independently instead of joining on display names.
+  const best = leaderboard([player], filter, 'All-time', now)[0]?.best;
+  return (
+    <>
+      <p className="font-mono text-lg font-semibold tabular-nums text-accent">
+        {best ? ppm(best).toFixed(1) : '—'} <span className="text-xs">PPM</span>
+      </p>
+      <p className="text-xs text-muted">{best ? scoreLabel(best) : 'No matching scores'}</p>
+    </>
+  );
+}
+
+/** Mounted only for the selected account and peer while connected. */
+function PeerBest({ peer, filter, now }: { peer: CloudFriendship; filter: BoardFilter; now: number }) {
+  const { fetchPeerBestScores } = useCloudSync();
+  const [result, setResult] = useState<Score[] | 'loading' | 'error'>('loading');
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setResult('loading');
+    void fetchPeerBestScores(peer.peerId).then(({ scores, error }) => {
+      if (active) setResult(error ? 'error' : scores);
+    }).catch(() => {
+      if (active) setResult('error');
+    });
+    return () => { active = false; };
+  }, [peer.peerId, fetchPeerBestScores, attempt]);
+
+  if (result === 'loading') return <p role="status" className="text-xs text-muted">Loading personal bests…</p>;
+  if (result === 'error') return (
+    <div className="space-y-2 text-xs">
+      <p role="alert" className="text-danger">Couldn’t load this friend’s scores.</p>
+      <button type="button" className={button} onClick={() => setAttempt(n => n + 1)}>Try again</button>
+    </div>
+  );
+  return <BestResult player={{ handle: peer.peerHandle ?? '', scores: result }} filter={filter} now={now} />;
+}
+
 function Scoreboard({
   players,
   now,
@@ -73,8 +113,9 @@ function Scoreboard({
   period,
   onPeriodChange,
   selfUserId,
-  peerBestScores,
-  peerHandle,
+  peer,
+  peerOnline,
+  refreshNonce,
 }: {
   players: Player[];
   now: number;
@@ -92,8 +133,9 @@ function Scoreboard({
   period: Period;
   onPeriodChange: (next: Period) => void;
   selfUserId: string | null;
-  peerBestScores: Score[] | null;
-  peerHandle: string | null;
+  peer?: CloudFriendship;
+  peerOnline: boolean;
+  refreshNonce: number;
 }) {
   const self = players[0]!;
   const monday = useArithmaStore().state.prefs.studio.weekStartsMonday;
@@ -105,31 +147,23 @@ function Scoreboard({
         if (score.mode === filter.mode) set.add(score.preset);
       }
     }
-    for (const row of cloudRows) {
-      if (row.mode === filter.mode) set.add(row.preset);
+    if (scope !== 'local') {
+      for (const row of cloudRows) {
+        if (row.mode === filter.mode) set.add(row.preset);
+      }
+      if (filter.preset) set.add(filter.preset);
     }
     return set;
-  }, [players, cloudRows, filter.mode]);
+  }, [players, cloudRows, filter.mode, filter.preset, scope]);
   // A removed friend might have held the only score for a particular preset.
   const activeFilter = useMemo(
     () => (scope === 'local' ? (presets.has(filter.preset) ? filter : { ...filter, preset: '' }) : filter),
     [scope, presets, filter],
   );
   const standings = leaderboard(players, activeFilter, period, now, monday);
-  const comparison = period === 'All-time' ? standings : leaderboard(players, activeFilter, 'All-time', now);
   const localLabel = self.handle ? `@${self.handle} (you)` : 'You';
-
-  const cloudComparison = useMemo(() => {
-    if (!peerHandle || !peerBestScores) return null;
-    const peerPlayer: Player = { handle: peerHandle, scores: peerBestScores };
-    const board = leaderboard([self, peerPlayer], activeFilter, 'All-time', now);
-    return {
-      peerHandle,
-      selfBest: board.find((r) => r.handle === self.handle)?.best,
-      peerBest: board.find((r) => r.handle === peerHandle)?.best,
-    };
-  }, [peerHandle, peerBestScores, self, activeFilter, now]);
-
+  const localOpponent = scope === 'local' ? opponent : undefined;
+  const cloudOpponent = scope !== 'local' ? peer : undefined;
   const showScopes = showGlobalToggle || signedIn;
 
   return (
@@ -311,44 +345,24 @@ function Scoreboard({
         )
       )}
 
-      {scope !== 'local' && cloudComparison && (
+      {(localOpponent || cloudOpponent) && (
         <section id="pb-comparison" tabIndex={-1} aria-labelledby="comparison-heading" data-testid="pb-comparison"
           className="space-y-2 border-t border-border pt-4">
           <h2 id="comparison-heading" className="text-sm font-semibold">Head-to-head · All-time personal bests</h2>
           <div className="grid grid-cols-2 gap-2">
-            {[
-              { key: 'self', name: 'You', best: cloudComparison.selfBest },
-              { key: 'peer', name: '@' + cloudComparison.peerHandle, best: cloudComparison.peerBest },
-            ].map(({ key, name, best }) => (
-              <div key={key} className="min-w-0 space-y-1 break-words rounded-lg bg-bg p-3">
-                <p className="text-sm font-medium">{name}</p>
-                <p className="font-mono text-lg font-semibold tabular-nums text-accent">
-                  {best ? ppm(best).toFixed(1) : '—'} <span className="text-xs">PPM</span>
-                </p>
-                <p className="text-xs text-muted">{best ? scoreLabel(best) : 'No matching scores'}</p>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {scope === 'local' && opponent && (
-        <section id="pb-comparison" tabIndex={-1} aria-labelledby="comparison-heading" data-testid="pb-comparison"
-          className="space-y-2 border-t border-border pt-4">
-          <h2 id="comparison-heading" className="text-sm font-semibold">Head-to-head · All-time personal bests</h2>
-          <div className="grid grid-cols-2 gap-2">
-            {[self, opponent].map(player => {
-              const best = comparison.find(row => row.handle === player.handle)?.best;
-              return (
-                <div key={player.handle} className="min-w-0 space-y-1 break-words rounded-lg bg-bg p-3">
-                  <p className="text-sm font-medium">{who(player, self)}</p>
-                  <p className="font-mono text-lg font-semibold tabular-nums text-accent">
-                    {best ? ppm(best).toFixed(1) : '—'} <span className="text-xs">PPM</span>
-                  </p>
-                  <p className="text-xs text-muted">{best ? scoreLabel(best) : 'No matching scores'}</p>
-                </div>
-              );
-            })}
+            <div className="min-w-0 space-y-1 break-words rounded-lg bg-bg p-3">
+              <p className="text-sm font-medium">You</p>
+              <BestResult player={self} filter={activeFilter} now={now} />
+            </div>
+            <div className="min-w-0 space-y-1 break-words rounded-lg bg-bg p-3">
+              <p className="text-sm font-medium">@{localOpponent?.handle ?? cloudOpponent?.peerHandle ?? 'player'}</p>
+              {localOpponent && <BestResult player={localOpponent} filter={activeFilter} now={now} />}
+              {cloudOpponent && (peerOnline
+                ? <PeerBest key={`${selfUserId}:${cloudOpponent.peerId}:${refreshNonce}`}
+                    peer={cloudOpponent} filter={activeFilter} now={now} />
+                : <p role="status" className="text-xs text-muted">Offline. Scores will load when you reconnect.</p>
+              )}
+            </div>
           </div>
         </section>
       )}
@@ -738,8 +752,12 @@ export function CommunityScreen() {
   const [cloudRefreshNonce, setCloudRefreshNonce] = useState(0);
 
   const [cloudActivity, setCloudActivity] = useState<FriendActivityRow[]>([]);
-  const [selectedPeer, setSelectedPeer] = useState<CloudFriendship | null>(null);
-  const [peerScores, setPeerScores] = useState<Score[] | null>(null);
+  const cloudUserId = cloud.user?.id ?? null;
+  const [selection, setSelection] = useState<{ ownerId: string; peerId: string } | null>(null);
+  const selectedPeer = selection && selection.ownerId === cloudUserId
+    ? cloud.friendships.find(f => f.peerId === selection.peerId && f.status === 'accepted')
+    : undefined;
+  const peerOnline = online && cloud.online && cloud.syncStatus !== 'offline-queued' && cloud.syncStatus !== 'offline-local';
 
   useEffect(() => {
     const isSignedIn = Boolean(cloud.user);
@@ -747,8 +765,7 @@ export function CommunityScreen() {
       setScope('global');
     } else if (!isSignedIn && prevSignedInRef.current) {
       setScope('local');
-      setSelectedPeer(null);
-      setPeerScores(null);
+      setSelection(null);
       setCloudActivity([]);
     }
     prevSignedInRef.current = isSignedIn;
@@ -776,9 +793,7 @@ export function CommunityScreen() {
     refreshFriendships,
     fetchLeaderboard,
     fetchFriendActivity,
-    fetchPeerBestScores,
   } = cloud;
-  const cloudUserId = cloud.user?.id ?? null;
 
   useEffect(() => {
     if (!cloudUserId) return;
@@ -836,20 +851,8 @@ export function CommunityScreen() {
     return () => { active = false; };
   }, [cloudUserId, online, fetchFriendActivity, cloud.friendships, cloud.lastSyncedAt]);
 
-  useEffect(() => {
-    if (!selectedPeer || !cloudUserId || !online) {
-      setPeerScores(null);
-      return;
-    }
-    let active = true;
-    void fetchPeerBestScores(selectedPeer.peerId).then((res) => {
-      if (active) setPeerScores(res.error ? [] : res.scores);
-    });
-    return () => { active = false; };
-  }, [selectedPeer, cloudUserId, online, fetchPeerBestScores]);
-
   const { handle, friends } = community ?? EMPTY_COMMUNITY;
-  const self = { handle: cloud.profile?.handle ?? handle, scores };
+  const self = { handle, scores };
   const players = [self, ...friends];
   const opponent = friends.find(f => f.handle === selected) ?? friends[0];
   const localActivity = players
@@ -902,15 +905,17 @@ export function CommunityScreen() {
           onFilterChange={setFilter}
           period={period}
           onPeriodChange={setPeriod}
-          selfUserId={cloud.user?.id ?? null}
-          peerBestScores={peerScores}
-          peerHandle={selectedPeer?.peerHandle ?? null}
+          selfUserId={cloudUserId}
+          peer={selectedPeer}
+          peerOnline={peerOnline}
+          refreshNonce={cloudRefreshNonce}
         />
         <div className="min-w-0 space-y-4">
           <CloudAccountWithCompare
-            selectedPeerId={selectedPeer?.peerId ?? null}
+            selectedPeerId={scope === 'local' ? null : selectedPeer?.peerId ?? null}
             onSelectPeer={(peer) => {
-              setSelectedPeer(peer);
+              if (!cloudUserId) return;
+              setSelection({ ownerId: cloudUserId, peerId: peer.peerId });
               if (scope === 'local') setScope('friends');
               requestAnimationFrame(() => document.getElementById('pb-comparison')?.focus());
             }}
@@ -920,12 +925,14 @@ export function CommunityScreen() {
               Couldn’t read your friends list. Saving a new profile will replace it.
             </p>
           )}
-          <Friends key={state.meta.createdAt} self={self} community={community ?? EMPTY_COMMUNITY} opponent={opponent}
-            onChange={value => { setNow(Date.now()); setCommunity(value); }} onCompare={setSelected} />
+          <Friends key={state.meta.createdAt} self={self} community={community ?? EMPTY_COMMUNITY}
+            opponent={scope === 'local' ? opponent : undefined}
+            onChange={value => { setNow(Date.now()); setCommunity(value); }}
+            onCompare={friend => { setSelected(friend); setScope('local'); }} />
         </div>
         <section className={`${panel} lg:col-span-2 2xl:col-span-1`} aria-label="Activity feed" data-testid="activity-feed">
           <h2 className="font-semibold">Activity feed</h2>
-          {cloud.user && cloudActivity.length > 0 ? (
+          {scope !== 'local' && cloud.user && cloudActivity.length > 0 ? (
             <ul className="divide-y divide-border">
               {cloudActivity.map((item, i) => {
                 const s = rowToScore(item);

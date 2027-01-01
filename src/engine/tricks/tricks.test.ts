@@ -137,7 +137,7 @@ const CUE_PREDICATES: Record<TrickId, (p: TrickProblem) => boolean> = {
     return p.operands.length === 1 && n >= 22 && n <= 88 && [2, 3, 4, 6, 7, 8].includes(u);
   },
 
-  // Division (7)
+  // Division (14)
   'div-by-5': (p) => p.operands[1] === 5 && p.operands[0]! % 5 === 0,
   'div-by-25': (p) => p.operands[1] === 25 && p.operands[0]! % 25 === 0,
   'div-by-4-and-8': (p) =>
@@ -156,16 +156,32 @@ const CUE_PREDICATES: Record<TrickId, (p: TrickProblem) => boolean> = {
     const [dividend, divisor] = p.operands as [number, number];
     return (divisor === 9 || divisor === 11) && dividend % divisor === 0;
   },
+  'div-by-125': (p) => p.operands[1] === 125 && p.operands[0]! % 125 === 0,
+  'div-by-15': (p) => p.operands[1] === 15 && p.operands[0]! % 15 === 0,
+  'div-by-50': (p) => p.operands[1] === 50 && p.operands[0]! % 50 === 0,
+  'div-by-75': (p) => p.operands[1] === 75 && p.operands[0]! % 75 === 0,
+  'div-scale-by-2': (p) => {
+    const [dividend, divisor] = p.operands as [number, number];
+    return [35, 45, 55].includes(divisor) && dividend % divisor === 0;
+  },
+  'div-halve-both': (p) => {
+    const [dividend, divisor] = p.operands as [number, number];
+    return dividend % 2 === 0 && divisor % 2 === 0 && dividend % divisor === 0;
+  },
+  'div-by-37-repdigit': (p) => {
+    const [dividend, divisor] = p.operands as [number, number];
+    return divisor === 37 && dividend % 111 === 0;
+  },
 };
 
-describe('42 mental-math tricks property suite', () => {
-  it('registers exactly 42 unique tricks balanced 7 per family across 6 families', () => {
+describe('49 mental-math tricks property suite', () => {
+  it('registers 49 unique tricks (14 division, 7 in each other family across 6 families)', () => {
     expect(TRICK_FAMILIES).toHaveLength(6);
-    expect(ALL_TRICKS).toHaveLength(42);
-    expect(new Set(ALL_TRICKS.map((t) => t.id)).size).toBe(42);
+    expect(ALL_TRICKS).toHaveLength(49);
+    expect(new Set(ALL_TRICKS.map((t) => t.id)).size).toBe(49);
     expect(new Set(ALL_TRICKS.map((t) => t.id))).toEqual(new Set(ALL_TRICK_IDS));
     for (const fam of TRICK_FAMILY_IDS) {
-      expect(TRICKS_BY_FAMILY[fam]).toHaveLength(7);
+      expect(TRICKS_BY_FAMILY[fam]).toHaveLength(fam === 'division' ? 14 : 7);
     }
     for (const trick of ALL_TRICKS) {
       expect(trick.workedExamples).toHaveLength(2);
@@ -176,7 +192,7 @@ describe('42 mental-math tricks property suite', () => {
     }
   });
 
-  it('passes 500 seeded generations per trick (21,000 total): integer answer, expression match, cue predicate, and 2-4 dynamic hints', { timeout: 15_000 }, () => {
+  it('passes 500 seeded generations per trick (24,500 total): integer answer, expression match, cue predicate, and 2-4 dynamic hints', { timeout: 15_000 }, () => {
     for (const trick of ALL_TRICKS) {
       const rng = createRng(1000 + ALL_TRICKS.indexOf(trick));
       const predicate = CUE_PREDICATES[trick.id];

@@ -1,5 +1,13 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+
+async function accessibleText(locator: Locator): Promise<string> {
+  return locator.evaluate((el) => {
+    const clone = el.cloneNode(true) as HTMLElement;
+    clone.querySelectorAll('[aria-hidden="true"]').forEach((node) => node.remove());
+    return clone.textContent ?? '';
+  });
+}
 
 function evalSimpleDisplay(expr: string): number {
   const trimmed = expr.trim();
@@ -76,7 +84,10 @@ test.describe('Arithma End-to-End Suite', () => {
     page,
   }) => {
     await page.goto('/#/library');
-    await expect(page.getByTestId('trick-card')).toHaveCount(42);
+    await expect(page.getByTestId('trick-card')).toHaveCount(49);
+    await expect(page.locator('.katex').first()).toBeVisible();
+    const bodyFont = await page.evaluate(() => getComputedStyle(document.body).fontFamily);
+    expect(bodyFont).toContain('KaTeX_Main');
 
     await page.getByTestId('trick-card').first().click();
     const dialog = page.getByRole('dialog');
@@ -252,7 +263,7 @@ test.describe('Arithma End-to-End Suite', () => {
     // Reveal hint 2 & 3 to read canonical factored expression or solve directly from trinomial x² ± bx ± c
     await page.keyboard.press('h');
     await page.keyboard.press('h');
-    const hint3 = (await page.getByTestId('factoring-hints-list').textContent()) ?? '';
+    const hint3 = await accessibleText(page.getByTestId('factoring-hints-list'));
     const matchFactored = hint3.match(/binomials:\s*(.+)\.$/);
     expect(matchFactored).toBeTruthy();
 
@@ -288,7 +299,7 @@ test.describe('Arithma End-to-End Suite', () => {
     await expect(page.getByTestId('carry-stage-badge')).toContainText(/split-beat/i);
     // Solve Beat 1 & Beat 2 by reading active beat equations
     for (let step = 0; step < 2; step++) {
-      const beatText = (await page.getByTestId('carry-active-beat').textContent()) ?? '';
+      const beatText = await accessibleText(page.getByTestId('carry-active-beat'));
       const eqMatch = beatText.match(/(\d+\s*\+\s*\d+)\s*=/);
       expect(eqMatch).toBeTruthy();
       const beatAns = evalSimpleDisplay(eqMatch![1]!);
@@ -381,7 +392,7 @@ test.describe('Mobile 375x667 Touch Viewport', () => {
     expect(fitsInViewport).toBe(true);
 
     for (let step = 0; step < 2; step++) {
-      const beatText = (await page.getByTestId('carry-active-beat').textContent()) ?? '';
+      const beatText = await accessibleText(page.getByTestId('carry-active-beat'));
       const eqMatch = beatText.match(/(\d+\s*\+\s*\d+)\s*=/);
       expect(eqMatch).toBeTruthy();
       const beatAns = evalSimpleDisplay(eqMatch![1]!);

@@ -13,7 +13,7 @@ import { computeMasteryPercent, mapSlowestOperationToPractice } from '../engine/
 import { computeStreaks, getConfigFingerprint, toLocalDateKey } from '../engine/scoring';
 import type { DrillTarget } from '../engine/weakness';
 import { DEFAULT_SPRINT_CONFIG, SPRINT_PRESETS } from '../engine/sprint';
-import { TRICKS_BY_FAMILY, TRICK_FAMILIES } from '../engine/tricks';
+import { ALL_TRICKS, TRICKS_BY_FAMILY, TRICK_FAMILIES } from '../engine/tricks';
 import type {
   Operation,
   PracticeSetup,
@@ -329,7 +329,7 @@ export function StatsScreen({ onGoSprint, onLaunchPractice, onDrill }: StatsScre
                   strokeWidth="7"
                   strokeLinecap="round"
                   strokeDasharray={masteryRingLen}
-                  strokeDashoffset={masteryRingLen * (1 - masteredCount / 42)}
+                  strokeDashoffset={masteryRingLen * (1 - masteredCount / ALL_TRICKS.length)}
                   transform="rotate(-90 54 54)"
                   className="stats-ring"
                 />
@@ -337,13 +337,13 @@ export function StatsScreen({ onGoSprint, onLaunchPractice, onDrill }: StatsScre
               <div className="absolute flex flex-col items-center">
                 <span className="font-mono text-xl font-bold text-text">
                   {masteredCount}
-                  <span className="text-xs font-normal text-muted">/42</span>
+                  <span className="text-xs font-normal text-muted">/{ALL_TRICKS.length}</span>
                 </span>
-                <span className="font-mono text-[10px] text-accent">{Math.round((masteredCount / 42) * 100)}%</span>
+                <span className="font-mono text-[10px] text-accent">{Math.round((masteredCount / ALL_TRICKS.length) * 100)}%</span>
               </div>
             </div>
             <p className="text-[11px] text-muted">
-              {42 - masteredCount} techniques left to reach {MASTERED_THRESHOLD}%+ mastery.
+              {ALL_TRICKS.length - masteredCount} techniques left to reach {MASTERED_THRESHOLD}%+ mastery.
             </p>
             <button
               type="button"

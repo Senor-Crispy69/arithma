@@ -12,6 +12,10 @@ const runsUpsertSpy = vi.fn<
   (rows: { id: string }[], opts?: unknown) => Promise<{ error: null }>
 >(async () => ({ error: null }));
 
+const replayUpsertSpy = vi.fn<
+  (rows: { run_id: string }[], opts?: unknown) => Promise<{ error: { message: string } | null }>
+>(async () => ({ error: null }));
+
 const mockSession = {
   user: { id: 'u1', email: 'alice@example.com' },
 };
@@ -59,9 +63,13 @@ vi.mock('./supabase', () => {
     if (table === 'run_replays') {
       return {
         select: () => ({
-          eq: async () => ({ data: [], error: null }),
+          eq: () => ({
+            order: () => ({
+              limit: async () => ({ data: [], error: null }),
+            }),
+          }),
         }),
-        upsert: async () => ({ error: null }),
+        upsert: replayUpsertSpy,
       };
     }
     if (table === 'friendships') {
@@ -138,6 +146,7 @@ describe('cloudSync reconnect flush', () => {
     localStorage.clear();
     sessionStorage.clear();
     runsUpsertSpy.mockClear();
+    replayUpsertSpy.mockClear();
     setNavigatorOnline(true);
   });
 
@@ -190,12 +199,43 @@ describe('cloudSync reconnect flush', () => {
     expect(readSyncQueue().runs).toHaveLength(0);
 
     // Subsequent focus / online events must not re-upload the flushed run
-    act(() => {
+    await act(async () => {
       window.dispatchEvent(new Event('focus'));
       window.dispatchEvent(new Event('online'));
     });
-    await new Promise((resolve) => setTimeout(resolve, 50));
     expect(runsUpsertSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries the private replay when its parent was uploaded before a disconnect', async () => {
+    const state = createDefaultState();
+    state.runs = [{
+      id: 'partial-upload', mode: 'sprint', startedAt: new Date(Date.now() - 30_000).toISOString(),
+      durationMs: 30_000, configLabel: '30s • + − × ÷ • Standard',
+      solvedCount: 1, avgMs: 1000, isPB: true,
+      replay: [
+        { type: 'problem', display: '1 + 1', dtMs: 0, problemId: 1 },
+        { type: 'key', key: '2', dtMs: 1000, problemId: 1 },
+        { type: 'solve', dtMs: 1000, problemId: 1, latencyMs: 1000 },
+      ],
+    }];
+    persistStateImmediate(state);
+    replayUpsertSpy.mockResolvedValueOnce({ error: { message: 'Failed to fetch' } });
+    render(
+      <ArithmaStoreProvider>
+        <CloudSyncProvider>
+          <FooterBar onTheme={vi.fn()} onSound={vi.fn()} onCommands={vi.fn()} onHelp={vi.fn()}>
+            <span>Motion</span>
+          </FooterBar>
+        </CloudSyncProvider>
+      </ArithmaStoreProvider>,
+    );
+    expect(await screen.findByText('Offline · 1 queued')).toBeVisible();
+    expect(readSyncQueue().runs[0]?.replay).toEqual(state.runs[0]!.replay);
+    act(() => { window.dispatchEvent(new Event('online')); });
+    expect(await screen.findByText('Synced · @alice_math')).toBeVisible();
+    expect(replayUpsertSpy).toHaveBeenCalledTimes(2);
+    expect(replayUpsertSpy.mock.calls[1]?.[0]).toMatchObject([{ run_id: 'partial-upload' }]);
+    expect(readSyncQueue().runs).toHaveLength(0);
   });
 
   it('does not copy or upload a previous account’s local runs when switching accounts', async () => {

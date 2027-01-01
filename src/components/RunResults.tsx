@@ -14,9 +14,9 @@ export function LiveMetrics({ zen, capture }: {zen: boolean; capture: ReturnType
   );
 }
 
-export function RunResults({reason}: {reason: string}) {
+export function RunResults({reason, runId}: {reason: string; runId: string}) {
   const {state} = useArithmaStore();
-  const run = state.runs[0];
+  const run = state.runs.find(record => record.id === runId);
   if (!run) return null;
   const m = run.metrics;
   return (

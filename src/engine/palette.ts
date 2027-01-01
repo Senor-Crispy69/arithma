@@ -112,4 +112,3 @@ export function customThemeError(value: unknown): string | null {
 export function isCustomTheme(value: unknown): value is CustomTheme {
   return customThemeError(value) === null;
 }
-

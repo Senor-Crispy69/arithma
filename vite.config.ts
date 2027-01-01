@@ -4,6 +4,17 @@ import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/@supabase/')) return 'supabase';
+          if (id.includes('node_modules/')) return 'vendor';
+          if (id.includes('/src/engine/')) return 'engine';
+        },
+      },
+    },
+  },
   plugins: [
     react(),
     tailwindcss(),
@@ -47,6 +58,8 @@ export default defineConfig({
     }),
   ],
   test: {
+    // Integration tests supply their own auth/session mocks, regardless of local credentials.
+    env: { VITE_SUPABASE_URL: '', VITE_SUPABASE_ANON_KEY: '' },
     // Keep Node's Web Storage implementation from masking jsdom's per-test store.
     poolOptions: { forks: { execArgv: process.allowedNodeEnvironmentFlags.has('--no-experimental-webstorage')
       ? ['--no-experimental-webstorage'] : [] } },

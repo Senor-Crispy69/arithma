@@ -57,7 +57,7 @@ export function CommandPalette({onNavigate,onStats,onSettings,onSound,onZen,onHe
         <Icon name="search" size={21}/>
         <input autoFocus role="combobox" aria-expanded="true" aria-controls="commands"
           aria-activedescendant={items.length ? 'action-' + index : undefined}
-          aria-label="Search commands" placeholder="Search actions, settings, themes…"
+          aria-label="Search commands" placeholder="Search studio…"
           value={query} onChange={e => { setQuery(e.target.value); setIndex(0); }}
           className="min-w-0 flex-1 text-text placeholder:text-muted focus-visible:outline-none"
           onKeyDown={e => {

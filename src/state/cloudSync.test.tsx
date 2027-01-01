@@ -72,6 +72,15 @@ describe('cloudSync helpers', () => {
     expect(readSyncQueue().runs).toHaveLength(0);
   });
 
+  it('ignores invalid queue entries while keeping valid summaries', () => {
+    const run = {
+      id: 'queued', mode: 'sprint', startedAt: '2026-12-30T16:00:00.000Z',
+      durationMs: 30_000, configLabel: '30s', solvedCount: 12, avgMs: 2500, isPB: false,
+    };
+    localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify({ runs: [null, run, { ...run, replay: ['bad'] }] }));
+    expect(readSyncQueue().runs).toEqual([run]);
+  });
+
   it('maps eligible runs and marks spoofed/ineligible runs incomplete for private sync', () => {
     const now = Date.parse('2026-12-30T17:00:00.000Z');
     const valid: SessionRecord = {

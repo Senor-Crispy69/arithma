@@ -1,5 +1,6 @@
 import { useCapture, useRunControls, type QuickLaunch } from '../hooks/useRunControls';
 import { AnswerSlot } from '../components/AnswerSlot';
+import { MathFormula, MathPrompt, MathText } from '../components/MathText';
 import { LiveMetrics, RunResults } from '../components/RunResults';
 import {
   useCallback,
@@ -54,6 +55,7 @@ interface FactoringDelta {
 }
 
 interface FactoringSummaryData {
+  runId: string;
   solvedCount: number;
   cleanCount: number;
   hintsUsed: number;
@@ -158,6 +160,7 @@ export function FactoringScreen({
 
   const setupRef = useRef(setup);
   setupRef.current = setup;
+  const activeLaunch = launch?.target.mode === 'factoring' && launch.target.setup === setup ? launch : undefined;
 
   useEffect(() => {
     localMasteryRef.current = state.factoringMastery;
@@ -192,7 +195,7 @@ export function FactoringScreen({
 
   const beginFactoring = useCallback(
     (targetSetup: FactoringSetup) => {
-      if (!launch?.drill) updatePrefs({ lastFactoringSetup: targetSetup });
+      if (!activeLaunch?.drill) updatePrefs({ lastFactoringSetup: targetSetup });
       setSetup(targetSetup);
 
       rngRef.current = createRng(readSeedFromUrl());
@@ -226,7 +229,7 @@ export function FactoringScreen({
       setElapsedSec(0);
       setPhase('running');
     },
-    [capture, drawNextProblem, updatePrefs, launch],
+    [capture, drawNextProblem, updatePrefs, activeLaunch],
   );
 
   const finishSession = useCallback(() => {
@@ -272,6 +275,7 @@ export function FactoringScreen({
     recordPracticeSession(sessionRecord);
     soundEngine.playFinish(state.prefs.sound, false);
     setSummaryData({
+      runId: sessionRecord.id,
       solvedCount: stats.solved,
       cleanCount: stats.clean,
       hintsUsed: stats.hints,
@@ -313,7 +317,7 @@ export function FactoringScreen({
   }, [phase, finishSession]);
 
   useRunControls(capture, {
-    prefs: state.prefs, launch, active: phase === 'running',
+    prefs: state.prefs, launch: activeLaunch, active: phase === 'running',
     restart: () => beginFactoring(setupRef.current), finish: finishSession,
     deadline: setup.timed ? setup.durationSeconds * 1000 : undefined,
   }, problem);
@@ -682,18 +686,18 @@ export function FactoringScreen({
                 </div>
 
                 <div className="mt-3 font-mono text-lg font-bold text-text sm:text-xl">
-                  {revealRecord.problem.promptDisplay} ={' '}
+                  <MathFormula text={revealRecord.problem.promptDisplay} /> ={' '}
                   <span className="text-accent">
-                    {revealRecord.problem.canonicalFactored}
+                    <MathFormula text={revealRecord.problem.canonicalFactored} />
                   </span>
                 </div>
                 <p className="mt-1 text-xs text-muted">
-                  {FACTORING_TOPICS_BY_ID[revealRecord.problem.topicId].cue}
+                  <MathText text={FACTORING_TOPICS_BY_ID[revealRecord.problem.topicId].cue} />
                 </p>
 
                 <ol className="mt-3 list-decimal space-y-1 pl-4 text-xs text-text">
                   {revealRecord.problem.workedSteps.map((step, i) => (
-                    <li key={i}>{step}</li>
+                    <li key={i}><MathText text={step} /></li>
                   ))}
                 </ol>
 
@@ -732,7 +736,7 @@ export function FactoringScreen({
                     data-testid="factoring-problem-display"
                     className="lp-pop text-center font-mono text-2xl font-semibold tracking-tight text-text sm:text-5xl"
                   >
-                    {problem.promptDisplay}
+                    <MathPrompt text={problem.promptDisplay} />
                   </div>
                 </div>
 
@@ -773,7 +777,7 @@ export function FactoringScreen({
                     {problem.hintSteps.slice(0, hintsShown).map((step, i) => (
                       <li key={i}>
                         <span className="mr-1.5 font-mono text-accent">{i + 1}.</span>
-                        {step}
+                        <MathText text={step} />
                       </li>
                     ))}
                   </ol>
@@ -858,7 +862,7 @@ export function FactoringScreen({
             </p>
             <h1 className="mt-1 text-2xl font-bold text-text">Factoring Summary</h1>
           </div>
-          <RunResults reason={capture.failure} />
+          <RunResults runId={summaryData.runId} reason={capture.failure} />
 
           <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
             <div className="rounded-lg border border-border bg-surface-2 p-3">
@@ -1126,7 +1130,7 @@ export function FactoringScreen({
                         </div>
                         <div className="mt-1 font-medium text-text">{topic.title}</div>
                         <div className="mt-0.5 truncate font-mono text-[10px] text-muted">
-                          {topic.shortIdentity}
+                          <MathFormula text={topic.shortIdentity} />
                         </div>
                       </button>
                     );

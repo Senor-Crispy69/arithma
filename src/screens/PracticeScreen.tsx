@@ -1,5 +1,6 @@
 import { useCapture, useRunControls, type QuickLaunch } from '../hooks/useRunControls';
 import { AnswerSlot } from '../components/AnswerSlot';
+import { MathPrompt, MathText } from '../components/MathText';
 import { LiveMetrics, RunResults } from '../components/RunResults';
 import {
   useCallback,
@@ -57,6 +58,7 @@ interface PracticeSessionDelta {
 }
 
 interface PracticeSummaryData {
+  runId: string;
   solvedCount: number;
   cleanCount: number;
   hintsUsed: number;
@@ -79,7 +81,7 @@ function formatScopeLabel(
   durationSeconds: number,
 ): string {
   const modeStr = timed ? `${durationSeconds}s` : 'Untimed';
-  if (scope.kind === 'all') return `Practice • All 42 Tricks • ${modeStr}`;
+  if (scope.kind === 'all') return `Practice • All ${ALL_TRICKS.length} Tricks • ${modeStr}`;
   if (scope.kind === 'family') {
     return `Practice • ${TRICK_FAMILIES_BY_ID[scope.familyId].title} • ${modeStr}`;
   }
@@ -87,7 +89,7 @@ function formatScopeLabel(
 }
 
 function formatScopeBadge(scope: PracticeScope): string {
-  if (scope.kind === 'all') return 'All 42';
+  if (scope.kind === 'all') return `All ${ALL_TRICKS.length}`;
   if (scope.kind === 'family') return TRICK_FAMILIES_BY_ID[scope.familyId].title;
   return TRICKS_BY_ID[scope.trickId].title;
 }
@@ -164,6 +166,7 @@ export function PracticeScreen({
 
   const setupRef = useRef(setup);
   setupRef.current = setup;
+  const activeLaunch = launch?.target.mode === 'practice' && launch.target.setup === setup ? launch : undefined;
 
   useEffect(() => {
     localMasteryRef.current = state.mastery;
@@ -195,7 +198,7 @@ export function PracticeScreen({
 
   const beginPractice = useCallback(
     (targetSetup: PracticeSetup, keepMulSwitcher: boolean) => {
-      if (!launch?.drill) updatePrefs({ lastPracticeSetup: targetSetup });
+      if (!activeLaunch?.drill) updatePrefs({ lastPracticeSetup: targetSetup });
       setSetup(targetSetup);
       setMulSwitcher(
         keepMulSwitcher ||
@@ -234,7 +237,7 @@ export function PracticeScreen({
       setElapsedSec(0);
       setPhase('running');
     },
-    [capture, drawNextProblem, updatePrefs, launch],
+    [capture, drawNextProblem, updatePrefs, activeLaunch],
   );
 
   // Consume external handoff (from Sprint Summary or Library)
@@ -291,6 +294,7 @@ export function PracticeScreen({
     recordPracticeSession(sessionRecord);
     soundEngine.playFinish(state.prefs.sound, false);
     setSummaryData({
+      runId: sessionRecord.id,
       solvedCount: stats.solved,
       cleanCount: stats.clean,
       hintsUsed: stats.hints,
@@ -334,7 +338,7 @@ export function PracticeScreen({
   }, [phase, finishSession]);
 
   useRunControls(capture, {
-    prefs: state.prefs, launch, active: phase === 'running',
+    prefs: state.prefs, launch: activeLaunch, active: phase === 'running',
     restart: () => beginPractice(setupRef.current, mulSwitcher), finish: finishSession,
     deadline: setup.timed ? setup.durationSeconds * 1000 : undefined,
   }, problem);
@@ -750,7 +754,7 @@ export function PracticeScreen({
                 </div>
 
                 <div className="mt-3 font-mono text-2xl font-bold tabular-nums text-text">
-                  {revealRecord.problem.display} ={' '}
+                  <MathPrompt text={revealRecord.problem.display} /> ={' '}
                   <span className="text-accent">{revealRecord.problem.answer}</span>
                 </div>
                 <p className="mt-1 text-xs text-muted">
@@ -759,7 +763,7 @@ export function PracticeScreen({
 
                 <ol className="mt-3 list-decimal space-y-1 pl-4 text-xs text-text">
                   {revealRecord.problem.hintSteps.map((step, i) => (
-                    <li key={i}>{step}</li>
+                    <li key={i}><MathText text={step} /></li>
                   ))}
                 </ol>
 
@@ -800,7 +804,7 @@ export function PracticeScreen({
                     data-testid="practice-problem-display"
                     className="lp-pop whitespace-nowrap font-mono text-4xl font-semibold tracking-tight tabular-nums text-text sm:text-7xl"
                   >
-                    {problem.display}
+                    <MathPrompt text={problem.display} />
                   </div>
                 </div>
 
@@ -836,7 +840,7 @@ export function PracticeScreen({
                     {problem.hintSteps.slice(0, hintsShown).map((step, i) => (
                       <li key={i}>
                         <span className="mr-1.5 font-mono text-accent">{i + 1}.</span>
-                        {step}
+                        <MathText text={step} />
                       </li>
                     ))}
                   </ol>
@@ -914,7 +918,7 @@ export function PracticeScreen({
             </p>
             <h1 className="mt-1 text-2xl font-bold text-text">Practice Summary</h1>
           </div>
-          <RunResults reason={capture.failure} />
+          <RunResults runId={summaryData.runId} reason={capture.failure} />
 
           <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
             <div className="rounded-lg border border-border bg-surface-2 p-3">
@@ -1183,7 +1187,7 @@ export function PracticeScreen({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-semibold uppercase tracking-wider text-muted">
                     {setup.scope.kind === 'trick'
-                      ? 'Select Single Technique (42)'
+                      ? `Select Single Technique (${ALL_TRICKS.length})`
                       : 'Select Technique Family (6)'}
                   </span>
                   <div className="flex items-center gap-1.5">
@@ -1227,7 +1231,7 @@ export function PracticeScreen({
                           : 'border-border bg-bg text-muted hover:text-text'
                       }`}
                     >
-                      42 Tricks
+                      {ALL_TRICKS.length} Tricks
                     </button>
                   </div>
                 </div>
@@ -1242,7 +1246,7 @@ export function PracticeScreen({
                       type="search"
                       value={trickFilter}
                       onChange={(e) => setTrickFilter(e.target.value)}
-                      placeholder="Filter 42 tricks..."
+                      placeholder={`Filter ${ALL_TRICKS.length} tricks...`}
                       className="w-full rounded-md border border-border bg-bg px-3 py-1.5 text-xs text-text placeholder:text-muted focus:border-accent focus:outline-none"
                     />
                     <div className="max-h-48 divide-y divide-border overflow-y-auto rounded-md border border-border bg-bg">
@@ -1473,7 +1477,7 @@ export function PracticeScreen({
                         className="flex shrink-0 items-center font-mono text-xl font-semibold tracking-tight sm:text-2xl"
                       >
                         <span className="whitespace-nowrap">
-                          <span className="text-text">{ex.display}</span>
+                          <span className="text-text"><MathPrompt text={ex.display} /></span>
                           <span className="mx-3 text-muted">=</span>
                           <span className="text-accent">{ex.answer}</span>
                         </span>

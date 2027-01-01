@@ -60,7 +60,7 @@ export function stripOAuthParams(restoreHash: boolean): void {
  * and cleans query params without clobbering Arithma's #/ hash route.
  */
 export function completeOAuthRedirect(): Promise<{ error: string | null }> {
-  if (!supabase || typeof window === 'undefined') {
+  if (typeof window === 'undefined') {
     return Promise.resolve({ error: null });
   }
   if (inflightRedirect) return inflightRedirect;
@@ -78,7 +78,7 @@ export function completeOAuthRedirect(): Promise<{ error: string | null }> {
     return Promise.resolve({ error: oauthError });
   }
 
-  if (!code || handledCodes.has(code)) {
+  if (!supabase || !code || handledCodes.has(code)) {
     stripOAuthParams(true);
     return Promise.resolve({ error: null });
   }

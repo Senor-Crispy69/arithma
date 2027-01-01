@@ -218,10 +218,7 @@ function StudioShell() {
             zen={zen}
             onExitZen={() => setZen(false)}
             onRunActiveChange={setActiveRun}
-            onNavigatePractice={(setup, showMulSwitcher) => {
-              launchPractice(setup, showMulSwitcher);
-              handleNavigate('practice');
-            }}
+            onNavigatePractice={setup => quickStart({mode: 'practice', setup}, true)}
           />
         )}
 
@@ -275,10 +272,7 @@ function StudioShell() {
           <StatsScreen
             onDrill={target => quickStart(target, true)}
             onGoSprint={() => handleNavigate('sprint')}
-            onLaunchPractice={(setup, showMulSwitcher) => {
-              launchPractice(setup, showMulSwitcher);
-              handleNavigate('practice');
-            }}
+            onLaunchPractice={setup => quickStart({mode: 'practice', setup}, true)}
           />
         )}
       </main>

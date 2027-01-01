@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { replayFrame, type ReplayEvent } from '../engine/replay';
 import type { SessionRecord } from '../engine/types';
 import { useDialog } from '../hooks/useDialog';
 
 function time(ms: number) {
-  return Math.floor(ms / 60000) + ':' + ((ms % 60000) / 1000).toFixed(2).padStart(5,'0');
+  const ticks = Math.round(ms / 10);
+  return Math.floor(ticks / 6000) + ':' + ((ticks % 6000) / 100).toFixed(2).padStart(5, '0');
 }
 
 const keyLabel = (e: ReplayEvent) =>
@@ -27,12 +28,22 @@ function ReplayViewer({run, events, close}: {run: SessionRecord; events: ReplayE
     return [];
   }), [events]);
 
+  // Keep the timeline DOM bounded even for a full 4,096-event recording.
+  const paint = useId();
+  const ticks = useMemo(() => events.map(e =>
+    'M' + (1 + 598 * e.dtMs / (duration || 1)) + ' 20v-' + (e.type === 'solve' ? 14 : 7),
+  ).join(''), [duration, events]);
+  const markers = useMemo(() => marks.map(m => (
+    <rect key={m.index} x={597 * events[m.index]!.dtMs / (duration || 1)} width="3" height="20" fill={m.color}/>
+  )), [marks, events, duration]);
+  const progress = ms / (duration || 1);
+
   useEffect(() => {
     if (!playing) return;
     let last = performance.now();
     let id = 0;
     const tick = (now: number) => {
-      const advance = (now - last) * speed;
+      const advance = Math.max(0, now - last) * speed;
       last = now;
       setCursor(c => ({ ms: Math.min(duration, c.ms + advance), index: Infinity }));
       id = requestAnimationFrame(tick);
@@ -57,7 +68,7 @@ function ReplayViewer({run, events, close}: {run: SessionRecord; events: ReplayE
   return (
     <dialog ref={dialog} data-testid="replay-viewer" aria-labelledby="replay-title" onCancel={close}
       onClick={e => { if (e.currentTarget === e.target) close(); }}
-      className="studio-dialog w-[min(42rem,94vw)] p-4 sm:p-7"
+      className="studio-dialog w-[min(42rem,94vw)] whitespace-normal p-4 text-left font-sans sm:p-7"
       onKeyDown={e => {
         if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
         if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
@@ -79,7 +90,7 @@ function ReplayViewer({run, events, close}: {run: SessionRecord; events: ReplayE
           <span>Last {frame.latency ? frame.latency + ' ms' : '—'}</span>
         </div>
         <div className="flex min-h-32 flex-col items-center justify-center gap-2 py-3 font-mono font-semibold tabular-nums">
-          <p className={frame.display.length > 26 ? 'text-sm' : 'text-2xl sm:text-4xl'}>{frame.display}</p>
+          <p className={'max-w-full [overflow-wrap:anywhere] ' + (frame.display.length > 26 ? 'text-sm' : 'text-2xl sm:text-4xl')}>{frame.display}</p>
           <p className={'max-w-full break-all text-2xl sm:text-3xl ' + (current?.mistake ? 'text-danger' : 'text-accent')}>{frame.answer || '＿'}</p>
         </div>
         <div className="flex items-center justify-between gap-2 text-[11px] text-muted">
@@ -90,9 +101,14 @@ function ReplayViewer({run, events, close}: {run: SessionRecord; events: ReplayE
       </div>
       <div className="relative mt-6">
         <svg className="block h-5 w-full" viewBox="0 0 600 20" preserveAspectRatio="none" aria-hidden="true">
-          {events.map((e,i) => <rect key={i} x={598*e.dtMs/(duration || 1)} y={e.type === 'solve' ? 6 : 13}
-            width={2} height={16} fill={e.dtMs <= ms ? 'var(--accent)' : 'var(--border)'} />)}
-          {marks.map(m => <rect key={m.index} x={597*events[m.index]!.dtMs/(duration || 1)} width="3" height="20" fill={m.color}/>)}
+          <defs>
+            <linearGradient id={paint} gradientUnits="userSpaceOnUse" x2="600">
+              <stop offset={progress} stopColor="var(--accent)" />
+              <stop offset={progress} stopColor="var(--border)" />
+            </linearGradient>
+          </defs>
+          <path d={ticks} stroke={'url(#' + paint + ')'} strokeWidth="2" />
+          {markers}
         </svg>
         <input type="range" aria-label="Replay timeline" min={0} max={duration} step={1} value={ms}
           onChange={e => { setPlaying(false); setCursor({ms: Number(e.target.value), index: Infinity}); }}

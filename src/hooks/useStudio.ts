@@ -14,6 +14,26 @@ export function applyTheme(theme: ThemeDefinition) {
   }
 }
 
+const SANS_FONT_STACKS: Record<string, string> = {
+  'LaTeX Math': '"KaTeX_Main", "Latin Modern Roman", "STIX Two Text", "Inter Variable", Georgia, serif',
+  Inter: '"Inter Variable", ui-sans-serif, system-ui, -apple-system, sans-serif',
+  Manrope: '"Manrope Variable", ui-sans-serif, system-ui, -apple-system, sans-serif',
+  'JetBrains Mono': '"JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace',
+  'Roboto Mono': '"Roboto Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace',
+};
+
+const MONO_FONT_STACKS: Record<string, string> = {
+  'LaTeX Math': '"KaTeX_Main", "Latin Modern Roman", "STIX Two Text", "Inter Variable", Georgia, serif',
+  'JetBrains Mono': '"JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace',
+  'Roboto Mono': '"Roboto Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace',
+};
+
+const CODE_FONT_STACKS: Record<string, string> = {
+  'LaTeX Math': '"KaTeX_Typewriter", "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace',
+  'JetBrains Mono': '"JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace',
+  'Roboto Mono': '"Roboto Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace',
+};
+
 export function useStudio({ studio: s, themeId }: UserPrefs) {
   useLayoutEffect(() => {
     applyTheme(resolveTheme(themeId, s.customTheme));
@@ -23,8 +43,9 @@ export function useStudio({ studio: s, themeId }: UserPrefs) {
     soundEngine.configure(s);
     const root = document.documentElement;
     const styles = {
-      '--studio-sans': `"${s.font} Variable"`,
-      '--studio-mono': `"${s.monoFont} Variable"`,
+      '--studio-sans': SANS_FONT_STACKS[s.font] ?? SANS_FONT_STACKS['LaTeX Math'],
+      '--studio-mono': MONO_FONT_STACKS[s.monoFont] ?? MONO_FONT_STACKS['LaTeX Math'],
+      '--studio-code': CODE_FONT_STACKS[s.monoFont] ?? CODE_FONT_STACKS['LaTeX Math'],
       '--prompt-align': s.alignment,
       '--prompt-scale': s.promptScale / 100,
       '--prompt-weight': s.promptWeight,
@@ -73,4 +94,3 @@ export function useStudio({ studio: s, themeId }: UserPrefs) {
     });
   }, [s]);
 }
-

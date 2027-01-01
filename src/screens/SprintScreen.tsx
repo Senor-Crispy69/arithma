@@ -1,5 +1,6 @@
 import { useCapture, useRunControls, type QuickLaunch } from '../hooks/useRunControls';
 import { AnswerSlot } from '../components/AnswerSlot';
+import { MathPrompt } from '../components/MathText';
 import { LiveMetrics, RunResults } from '../components/RunResults';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createRng, type Rng } from '../engine/rng';
@@ -77,7 +78,7 @@ export function SprintScreen({
   const [buffer, setBuffer] = useState('');
   const [solvedCount, setSolvedCount] = useState(0);
   const [remainingMs, setRemainingMs] = useState(config.durationSeconds * 1000);
-  const [summary, setSummary] = useState<{ data: SprintSummary; isPB: boolean } | null>(null);
+  const [summary, setSummary] = useState<{ data: SprintSummary; isPB: boolean; runId: string } | null>(null);
 
   const rngRef = useRef<Rng>(createRng(readSeedFromUrl()));
   const attemptsRef = useRef<SolvedAttempt[]>([]);
@@ -88,6 +89,7 @@ export function SprintScreen({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const configRef = useRef<SprintConfig>(config);
   configRef.current = config;
+  const activeLaunch = launch?.target.mode === 'sprint' && launch.target.config === config ? launch : undefined;
 
   const validation = useMemo(() => validateSprintConfig(config), [config]);
   const fingerprint = useMemo(() => getConfigFingerprint(config), [config]);
@@ -109,20 +111,20 @@ export function SprintScreen({
       attempts,
       capture.failure ? Math.max(1, Math.round(capture.elapsed)) : activeConfig.durationSeconds * 1000,
     );
-    const { isPB } = recordSprintRun(
+    const { isPB, runId } = recordSprintRun(
       activeConfig,
       runSummary,
       runStartedAtIsoRef.current,
       capture.snapshot(),
     );
     soundEngine.playFinish(state.prefs.sound, isPB);
-    setSummary({ data: runSummary, isPB });
+    setSummary({ data: runSummary, isPB, runId });
     setPhase('summary');
   }, [capture, recordSprintRun, state.prefs.sound]);
 
   const startSprint = useCallback(() => {
     if (!validateSprintConfig(configRef.current).valid) return;
-    if (!launch?.drill) updatePrefs({ lastSprintConfig: configRef.current });
+    if (!activeLaunch?.drill) updatePrefs({ lastSprintConfig: configRef.current });
     rngRef.current = createRng(readSeedFromUrl());
     const first = generateSprintProblem(configRef.current, rngRef.current, null);
     const now = performance.now();
@@ -138,7 +140,7 @@ export function SprintScreen({
     setRemainingMs(configRef.current.durationSeconds * 1000);
     setSummary(null);
     setPhase('running');
-  }, [capture, updatePrefs, launch]);
+  }, [capture, updatePrefs, activeLaunch]);
 
   // Focus input immediately when entering running phase (desktop hardware keyboard)
   useEffect(() => {
@@ -211,7 +213,7 @@ export function SprintScreen({
   );
 
   useRunControls(capture, {
-    prefs: state.prefs, launch, active: phase === 'running', restart: startSprint,
+    prefs: state.prefs, launch: activeLaunch, active: phase === 'running', restart: startSprint,
     finish: finishRun, deadline: config.durationSeconds * 1000,
     abort: () => { setPhase('setup'); setProblem(null); setBuffer(''); },
   }, problem);
@@ -374,7 +376,7 @@ export function SprintScreen({
                 data-testid="problem-display"
                 className="lp-pop whitespace-nowrap font-mono text-6xl font-semibold tracking-tight tabular-nums text-text sm:text-7xl"
               >
-                {problem.display}
+                <MathPrompt text={problem.display} />
               </div>
             </div>
 
@@ -491,7 +493,7 @@ export function SprintScreen({
             )}
           </div>
 
-          <RunResults reason={capture.failure} />
+          <RunResults runId={summary.runId} reason={capture.failure} />
           <div className="mt-5 grid grid-cols-3 gap-3">
             <div className="rounded-lg border border-border bg-surface-2 p-3">
               <div className="text-xs text-muted">Speed</div>
@@ -981,7 +983,7 @@ export function SprintScreen({
                         className="flex shrink-0 items-center font-mono text-xl font-semibold tracking-tight sm:text-2xl"
                       >
                         <span className="whitespace-nowrap">
-                          <span className="text-text">{ex.display}</span>
+                          <span className="text-text"><MathPrompt text={ex.display} /></span>
                           <span className="mx-3 text-muted">=</span>
                           <span className="text-accent">{ex.answer}</span>
                         </span>

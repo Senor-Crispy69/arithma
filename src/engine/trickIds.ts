@@ -43,6 +43,13 @@ export const ALL_TRICK_IDS: readonly TrickId[] = [
   'div-split-dividend',
   'div-sequential-factors',
   'div-by-9-and-11-exact',
+  'div-by-125',
+  'div-by-15',
+  'div-by-50',
+  'div-by-75',
+  'div-scale-by-2',
+  'div-halve-both',
+  'div-by-37-repdigit',
 ] as const;
 
 export const TRICK_FAMILY_IDS: readonly TrickFamilyId[] = [

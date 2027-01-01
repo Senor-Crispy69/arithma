@@ -64,8 +64,9 @@ const audio = {
 };
 
 const appearance = {
-  font: pick('Interface font', ['Inter', 'Manrope', 'JetBrains Mono', 'Roboto Mono'], 'Inter'),
-  monoFont: pick('Numbers font', ['JetBrains Mono', 'Roboto Mono'], 'JetBrains Mono'),
+  landing: pick('Landing layout', ['minimal', 'showcase'], 'minimal', 'Showcase includes the animated introduction and keypad demonstration.'),
+  font: pick('Interface font', ['LaTeX Math', 'Inter', 'Manrope', 'JetBrains Mono', 'Roboto Mono'], 'LaTeX Math'),
+  monoFont: pick('Numbers font', ['LaTeX Math', 'JetBrains Mono', 'Roboto Mono'], 'LaTeX Math'),
   fontScale: range('Font scale', 100, 90, 120, 5, '%'),
   alignment: pick('Problem alignment', ['left', 'center', 'right'], 'center'),
   answerAlign: pick('Answer alignment', ['left', 'center', 'right'], 'center'),
@@ -102,7 +103,7 @@ const hud = {
 const stats = {
   archiveSize: pick('History page size', [10, 25, 50, 100], 25),
   historyFilter: pick('Default history filter', ['all', 'sprint', 'practice', 'carry', 'factoring', 'amc'], 'all'),
-  graphPoints: pick('Graph points', [10, 25, 50, 100], 25),
+  graphPoints: pick('Historical graph points', [10, 25, 50, 100], 25),
   graphRaw: flag('Raw PPM graph', true),
   graphNet: flag('Net PPM graph', true),
   graphAccuracy: flag('Accuracy graph', true),
@@ -175,4 +176,3 @@ export function normalizeStudio(value: unknown): StudioSettings {
   if (Array.isArray(value.favorites)) result.favorites = [...new Set(value.favorites.filter(isThemeId))];
   return result;
 }
-

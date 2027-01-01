@@ -364,6 +364,7 @@ function safeParseKey<T>(
 
 const LEGACY_KEY_PREFIX = 'calx.v1.';
 const KEY_PREFIX = 'arithma.v1.';
+const LATEX_FONT_MIGRATION_KEY = 'arithma.v1.latexFontMigrated';
 
 /** Copies data saved under the app's former name (calx.v1.*) to the current keys, once. */
 export function migrateLegacyStorageKeys(): void {
@@ -400,9 +401,21 @@ export function loadPersistedState(): {
   );
   if (prefsRes.corrupted) corrupted = true;
 
+  let studio = normalizeStudio(prefsRes.value.studio);
+  try {
+    if (localStorage.getItem(LATEX_FONT_MIGRATION_KEY) === null) {
+      if (studio.font === 'Inter' && studio.monoFont === 'JetBrains Mono') {
+        studio = { ...studio, font: 'LaTeX Math', monoFont: 'LaTeX Math' };
+      }
+      localStorage.setItem(LATEX_FONT_MIGRATION_KEY, '1');
+    }
+  } catch {
+    // Storage unavailable; keep normalized defaults
+  }
+
   const hydratedPrefs: UserPrefs = {
     ...prefsRes.value,
-    studio: normalizeStudio(prefsRes.value.studio),
+    studio,
     lastFactoringSetup:
       prefsRes.value.lastFactoringSetup ?? defaults.prefs.lastFactoringSetup,
     lastAmcSetup: prefsRes.value.lastAmcSetup ?? defaults.prefs.lastAmcSetup,

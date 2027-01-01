@@ -29,7 +29,7 @@ import {
   createInitialFactoringMasteryMap,
 } from '../engine/factoring';
 import { createInitialMasteryMap } from '../engine/mastery';
-import { isReplay, type ReplayEvent } from '../engine/replay';
+import { isReplay, limitReplays, MAX_EVENTS, type ReplayEvent } from '../engine/replay';
 import { normalizeStudio } from '../engine/settings';
 import {
   isCloudLeaderboardEligible,
@@ -52,7 +52,7 @@ import type {
   TrickId,
   TrickMasteryRecord,
 } from '../engine/types';
-import { clearCommunity, normalizeHandle, readCommunity, saveCommunity, validHandle } from './community';
+import { clearCommunity, normalizeHandle, validHandle } from './community';
 import {
   createDefaultState,
   validateActivityMap,
@@ -61,6 +61,7 @@ import {
   validateOpStats,
   validatePersonalBestRecord,
   validatePrefs,
+  validateSessionRecord,
   type PersistedState,
   type UserPrefs,
 } from './storage';
@@ -81,7 +82,8 @@ export const OFFLINE_LEADERBOARD_MESSAGE =
   "You're offline. Cloud scores will load when you reconnect.";
 export const OFFLINE_ACTION_MESSAGE =
   "You're offline. Try again when you reconnect.";
-export const MAX_REPLAY_EVENTS = 4096;
+export const MAX_REPLAY_EVENTS = MAX_EVENTS;
+const QUEUE_STORAGE_ERROR = 'Could not save pending uploads. Export a backup, free up browser storage, then try Sync now.';
 
 export type SyncStatus =
   | 'local'
@@ -256,7 +258,7 @@ export function readSyncQueue(): SyncQueueData {
     if (!raw) return { runs: [], stateDirty: false, localUpdatedAt: null };
     const parsed: unknown = JSON.parse(raw);
     if (!isObject(parsed)) return { runs: [], stateDirty: false, localUpdatedAt: null };
-    const runs = Array.isArray(parsed.runs) ? (parsed.runs as SessionRecord[]) : [];
+    const runs = Array.isArray(parsed.runs) ? parsed.runs.filter(validateSessionRecord).slice(0, 500) : [];
     const stateDirty = Boolean(parsed.stateDirty);
     const localUpdatedAt =
       typeof parsed.localUpdatedAt === 'string' ? parsed.localUpdatedAt : null;
@@ -400,7 +402,7 @@ export function enqueueRunInQueue(
 ): SyncQueueData {
   const deduped = [run, ...queue.runs.filter((item) => item.id !== run.id)].slice(0, 500);
   return {
-    runs: deduped,
+    runs: limitReplays(deduped),
     stateDirty: true,
     localUpdatedAt: nowIso,
   };
@@ -639,33 +641,28 @@ async function uploadRunsWithFallback(
     if (lastError && isNetworkError(lastError)) break;
   }
 
-  // Upsert private replays only for parent runs that exist in public.runs.
-  if (!(lastError && isNetworkError(lastError))) {
-    const replays = runs
-      .filter((run) => uploadedIds.has(run.id) && run.replay && run.replay.length > 0)
-      .map((run) => ({
-        user_id: userId,
-        run_id: run.id.slice(0, 128),
-        events: run.replay!.slice(0, MAX_REPLAY_EVENTS),
-        truncated: Boolean(run.replayTruncated || run.replay!.length > MAX_REPLAY_EVENTS),
-      }));
-
-    if (replays.length > 0) {
-      for (let i = 0; i < replays.length; i += 10) {
-        const slice = replays.slice(i, i + 10);
-        try {
-          const { error } = await supabase
-            .from('run_replays')
-            .upsert(slice, { onConflict: 'user_id,run_id' });
-          if (error) {
-            lastError = error.message;
-            if (isNetworkError(error)) break;
-          }
-        } catch (err) {
-          lastError = err instanceof Error ? err.message : 'Failed to fetch';
-          break;
-        }
-      }
+  // A run is acknowledged only when both the summary and its private replay
+  // have been stored. Retrying the parent upsert is idempotent.
+  const pending = runs.filter(run => uploadedIds.has(run.id) && run.replay?.length);
+  for (const run of pending) uploadedIds.delete(run.id);
+  for (let i = 0; i < pending.length; i += 10) {
+    if (lastError && isNetworkError(lastError)) break;
+    const batch = pending.slice(i, i + 10);
+    const rows = batch.map(run => ({
+      user_id: userId,
+      run_id: run.id.slice(0, 128),
+      events: run.replay!.slice(0, MAX_REPLAY_EVENTS),
+      truncated: Boolean(run.replayTruncated || run.replay!.length > MAX_REPLAY_EVENTS),
+    }));
+    try {
+      const { error } = await supabase
+        .from('run_replays')
+        .upsert(rows, { onConflict: 'user_id,run_id' });
+      if (error) lastError = error.message;
+      else for (const run of batch) uploadedIds.add(run.id);
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : 'Failed to fetch';
+      break;
     }
   }
 
@@ -731,12 +728,6 @@ export const DEFAULT_CLOUD_SYNC: CloudSyncContextValue = {
 // eslint-disable-next-line react-refresh/only-export-components
 export const CloudSyncContext = createContext<CloudSyncContextValue>(DEFAULT_CLOUD_SYNC);
 
-function syncLocalCommunityHandle(handle: string): void {
-  const existing = readCommunity();
-  if (!existing || existing.handle === handle) return;
-  saveCommunity({ ...existing, handle });
-}
-
 export function CloudSyncProvider({ children }: { children: ReactNode }) {
   const { state, restoreBackup } = useArithmaStore();
   const [online, setOnline] = useState(() =>
@@ -762,6 +753,7 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
   const mountedRef = useRef(false);
   const isApplyingRemoteRef = useRef(false);
   const syncInFlightRef = useRef(false);
+  const revision = useRef(0);
   const friendshipsInFlightRef = useRef(false);
   const pulledUserIdRef = useRef<string | null>(null);
   const seenRunIdsRef = useRef<Set<string>>(new Set(state.runs.map((r) => r.id)));
@@ -825,7 +817,7 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
   }, [refreshFriendshipsFor]);
 
   const flushQueue = useCallback(async (uid: string) => {
-    if (!supabase || syncInFlightRef.current) return;
+    if (!supabase || syncInFlightRef.current || userIdRef.current !== uid) return;
     if (!onlineRef.current) {
       const pending = readSyncQueue().runs.length;
       setQueuedCount(pending);
@@ -842,8 +834,10 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
     setSyncError(null);
 
     try {
+      const before = revision.current;
       const queue = readSyncQueue();
       const uploadRes = await uploadRunsWithFallback(uid, queue.runs);
+      if (userIdRef.current !== uid) return;
       let stateError: string | null = null;
 
       if (queue.stateDirty && !(uploadRes.error && isNetworkError(uploadRes.error))) {
@@ -876,15 +870,17 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
         }
       }
 
-      const remainingRuns = queue.runs.filter((r) => !uploadRes.uploadedIds.has(r.id));
+      if (userIdRef.current !== uid) return;
+      const latestQueue = readSyncQueue();
+      const remainingRuns = latestQueue.runs.filter((r) => !uploadRes.uploadedIds.has(r.id));
       const err = uploadRes.error ?? stateError;
-      const keepDirty = Boolean(stateError) || Boolean(err && isNetworkError(err) && queue.stateDirty);
+      const keepDirty = before !== revision.current || Boolean(stateError) || Boolean(err && isNetworkError(err) && queue.stateDirty);
       const nextQueue: SyncQueueData = {
         runs: remainingRuns,
         stateDirty: keepDirty,
-        localUpdatedAt: remainingRuns.length > 0 || keepDirty ? queue.localUpdatedAt : null,
+        localUpdatedAt: remainingRuns.length > 0 || keepDirty ? latestQueue.localUpdatedAt : null,
       };
-      saveSyncQueue(nextQueue);
+      if (!saveSyncQueue(nextQueue)) throw new Error(QUEUE_STORAGE_ERROR);
       setQueuedCount(remainingRuns.length);
 
       if (err) {
@@ -913,7 +909,7 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const pullAndMerge = useCallback(async (uid: string) => {
-    if (!supabase || syncInFlightRef.current) return;
+    if (!supabase || syncInFlightRef.current || userIdRef.current !== uid) return;
     if (!onlineRef.current) {
       const pending = readSyncQueue().runs.length;
       setQueuedCount(pending);
@@ -943,9 +939,12 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
         supabase
           .from('run_replays')
           .select('run_id, events, truncated')
-          .eq('user_id', uid),
+          .eq('user_id', uid)
+          .order('created_at', { ascending: false })
+          .limit(500),
       ]);
 
+      if (userIdRef.current !== uid) return;
       const firstError =
         profileRes.error?.message ||
         stateRes.error?.message ||
@@ -959,7 +958,6 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
         const nextStatus = resolveFailureSyncStatus(firstError, onlineRef.current, pending);
         setSyncError(nextStatus === 'error' ? firstError : null);
         setSyncStatus(nextStatus);
-        if (nextStatus === 'error') pulledSuccessfully = true;
         return;
       }
       pulledSuccessfully = true;
@@ -980,23 +978,7 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
           }
         : { id: uid, handle: null, xp: 0 };
 
-      // Silently seed cloud handle from local handle only when cloud handle is still unset
-      // and we are not switching from another signed-in account.
-      if (!loadedProfile.handle && !switchingAccounts) {
-        const localHandle = normalizeHandle(readCommunity()?.handle ?? '');
-        if (validHandle(localHandle)) {
-          const claimRes = await supabase
-            .from('profiles')
-            .update({ handle: localHandle })
-            .eq('id', uid);
-          if (!claimRes.error) {
-            loadedProfile.handle = localHandle;
-          }
-        }
-      } else if (loadedProfile.handle) {
-        syncLocalCommunityHandle(loadedProfile.handle);
-      }
-
+      // Local handles stay on the device. Publishing scores requires an explicit cloud handle.
       const replayMap = new Map<string, { events: ReplayEvent[]; truncated: boolean }>();
       for (const item of (replaysRes.data ?? []) as CloudReplayRow[]) {
         if (isReplay(item.events)) {
@@ -1013,6 +995,7 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
       });
 
       const remoteRow = (stateRes.data as CloudSyncStateRow | null) ?? null;
+      const before = revision.current;
       const queue = switchingAccounts ? EMPTY_SYNC_QUEUE : readSyncQueue();
       const localSnapshot = switchingAccounts ? createDefaultState() : stateRef.current;
 
@@ -1031,16 +1014,20 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
         isApplyingRemoteRef.current = false;
       });
 
-      // Push any local or queued runs that aren't already in remoteRuns (never when switching accounts).
-      const remoteRunIdSet = new Set(remoteRuns.map((r) => r.id));
-      const queuedIds = new Set(queue.runs.map((r) => r.id));
-      const runsToUpload = switchingAccounts
-        ? []
-        : merged.runs.filter(
-            (run) => !remoteRunIdSet.has(run.id) || queuedIds.has(run.id),
-          );
-
+      // Keep unsent local runs retryable even if the first sync is interrupted.
+      const remoteRunIds = new Set(remoteRuns.map(r => r.id));
+      const queuedIds = new Set(queue.runs.map(r => r.id));
+      const runsToUpload = limitReplays([
+        ...merged.runs.filter(r => !remoteRunIds.has(r.id) && !queuedIds.has(r.id)),
+        ...queue.runs,
+      ].sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt)).slice(0, 500));
+      saveLastSyncedUserId(uid);
+      if (!saveSyncQueue({ ...queue, runs: runsToUpload, stateDirty: true })) {
+        pulledSuccessfully = false;
+        throw new Error(QUEUE_STORAGE_ERROR);
+      }
       const uploadRes = await uploadRunsWithFallback(uid, runsToUpload);
+      if (userIdRef.current !== uid) return;
 
       const upsertState = await supabase
         .from('user_sync_state')
@@ -1052,19 +1039,20 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
         .update({ xp: nextXp })
         .eq('id', uid);
 
+      if (userIdRef.current !== uid) return;
       loadedProfile.xp = nextXp;
       saveCachedProfile(loadedProfile);
-      saveLastSyncedUserId(uid);
       setProfile(loadedProfile);
 
-      const remainingRuns = queue.runs.filter((r) => !uploadRes.uploadedIds.has(r.id));
+      const latestQueue = readSyncQueue();
+      const remainingRuns = latestQueue.runs.filter((r) => !uploadRes.uploadedIds.has(r.id));
       const pushErr = uploadRes.error ?? upsertState.error?.message ?? xpRes.error?.message ?? null;
-      const keepDirty = Boolean(upsertState.error) || Boolean(pushErr && isNetworkError(pushErr) && queue.stateDirty);
-      saveSyncQueue({
+      const keepDirty = before !== revision.current || Boolean(upsertState.error || xpRes.error);
+      if (!saveSyncQueue({
         runs: remainingRuns,
         stateDirty: keepDirty,
-        localUpdatedAt: remainingRuns.length > 0 || keepDirty ? queue.localUpdatedAt : null,
-      });
+        localUpdatedAt: remainingRuns.length > 0 || keepDirty ? latestQueue.localUpdatedAt : null,
+      })) throw new Error(QUEUE_STORAGE_ERROR);
       setQueuedCount(remainingRuns.length);
 
       await refreshFriendshipsFor(uid);
@@ -1082,14 +1070,13 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
       setQueuedCount(pending);
       const nextStatus = resolveFailureSyncStatus(err, onlineRef.current, pending);
       if (nextStatus === 'error') {
-        pulledSuccessfully = true;
         setSyncError(err instanceof Error ? err.message : 'Unable to sync with cloud.');
       } else {
         setSyncError(null);
       }
       setSyncStatus(nextStatus);
     } finally {
-      if (pulledSuccessfully) {
+      if (pulledSuccessfully && userIdRef.current === uid) {
         pulledUserIdRef.current = uid;
       }
       syncInFlightRef.current = false;
@@ -1110,6 +1097,7 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
   // Auth lifecycle & PKCE callback exchange
   useEffect(() => {
     if (!supabase) {
+      void completeOAuthRedirect();
       setAuthLoading(false);
       return;
     }
@@ -1229,6 +1217,7 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
     // Guard against accidentally overwriting cloud state after a local-only data reset.
     if (prev.runs.length > 0 && state.runs.length === 0 && prev.meta.createdAt !== state.meta.createdAt) {
       seenRunIdsRef.current = new Set();
+      setQueuedCount(0);
       return;
     }
 
@@ -1258,7 +1247,13 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
     if (stateChanged) {
       queue = { ...queue, stateDirty: true, localUpdatedAt: nowIso };
     }
-    saveSyncQueue(queue);
+    revision.current++;
+    if (!saveSyncQueue(queue)) {
+      pulledUserIdRef.current = null;
+      setSyncError(QUEUE_STORAGE_ERROR);
+      setSyncStatus('error');
+      return;
+    }
     setQueuedCount(queue.runs.length);
 
     if (!onlineRef.current) {
@@ -1269,17 +1264,24 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
     if (flushTimerRef.current !== null) {
       window.clearTimeout(flushTimerRef.current);
     }
-    flushTimerRef.current = window.setTimeout(() => {
+    function uploadWhenReady() {
+      if (userIdRef.current !== uid || !uid) return;
+      if (syncInFlightRef.current) {
+        flushTimerRef.current = window.setTimeout(uploadWhenReady, 500);
+        return;
+      }
       flushTimerRef.current = null;
-      void flushQueue(uid);
-    }, newRuns.length > 0 ? 150 : 1500);
+      if (pulledUserIdRef.current === uid) void flushQueue(uid);
+      else void pullAndMerge(uid);
+    }
+    flushTimerRef.current = window.setTimeout(uploadWhenReady, newRuns.length > 0 ? 150 : 1500);
 
     return () => {
       if (flushTimerRef.current !== null) {
         window.clearTimeout(flushTimerRef.current);
       }
     };
-  }, [state, session?.user.id, flushQueue]);
+  }, [state, session?.user.id, flushQueue, pullAndMerge]);
 
   const signIn = useCallback(async (provider: OAuthProvider) => {
     setAuthError(null);
@@ -1340,7 +1342,6 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
         saveCachedProfile(next);
         return next;
       });
-      syncLocalCommunityHandle(handle);
       return { error: null, handle };
     },
     [],
@@ -1562,32 +1563,38 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
   const fetchPeerBestScores = useCallback(
     async (peerUserId: string): Promise<{ scores: Score[]; error: string | null }> => {
       if (!supabase || !onlineRef.current) return { scores: [], error: null };
-      const { data, error } = await supabase
-        .from('runs')
-        .select('mode, started_at, duration_ms, untimed, preset, solved_count, avg_ms')
-        .eq('user_id', peerUserId)
-        .eq('incomplete', false)
-        .gt('solved_count', 0)
-        .order('started_at', { ascending: false })
-        .limit(200);
-      if (error) return { scores: [], error: error.message };
-      const scores: Score[] = ((data ?? []) as {
-        mode: SessionMode;
-        started_at: string;
-        duration_ms: number;
-        untimed: boolean;
-        preset: string;
-        solved_count: number;
-        avg_ms: number;
-      }[]).map((row) => ({
-        mode: row.mode,
-        at: Date.parse(row.started_at),
-        durationMs: row.duration_ms,
-        untimed: row.untimed,
-        preset: row.preset,
-        solved: row.solved_count,
-        avgMs: row.avg_ms,
-      }));
+      // A personal best can be older than the most recent page of runs.
+      const best = new Map<string, Score>();
+      const pageSize = 500;
+      for (let start = 0; ; start += pageSize) {
+        const { data, error } = await supabase
+          .from('runs')
+          .select('mode, started_at, duration_ms, duration_seconds, untimed, preset, solved_count, avg_ms')
+          .eq('user_id', peerUserId)
+          .eq('incomplete', false)
+          .gt('solved_count', 0)
+          .lte('started_at', new Date().toISOString())
+          .order('ppm', { ascending: false })
+          .order('solved_count', { ascending: false })
+          .order('avg_ms')
+          .order('id')
+          .range(start, start + pageSize - 1);
+        if (error) return { scores: [], error: error.message };
+        for (const row of data ?? []) {
+          const key = [row.mode, row.duration_seconds, row.preset].join('/');
+          if (!best.has(key)) best.set(key, {
+            mode: row.mode,
+            at: Date.parse(row.started_at),
+            durationMs: row.duration_ms,
+            untimed: row.untimed,
+            preset: row.preset,
+            solved: row.solved_count,
+            avgMs: row.avg_ms,
+          });
+        }
+        if (!data || data.length < pageSize) break;
+      }
+      const scores = Array.from(best.values());
       return { scores, error: null };
     },
     [],

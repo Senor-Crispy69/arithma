@@ -63,7 +63,7 @@ const descriptions = {
   Appearance: 'Fonts are stored offline with the app.',
   HUD: 'Choose what stays on screen during a run.',
   Stats: 'Set the default view for charts, history and personal records.',
-  Data: 'Your runs and preferences stay in this browser.',
+  Data: 'This browser saves your runs and preferences for offline use.',
   Audio: 'Sound cues are synthesized locally.',
 };
 
@@ -170,8 +170,7 @@ function SettingsDialog({
             {cloud.isConfigured && !cloud.user && (
               <>
                 <p>
-                  Sign in to sync your runs, mastery, and settings across devices and join global leaderboards.
-                  Keystroke replays stay private to your account.
+                  Sign in to sync runs, private replays, mastery and settings. Claim a cloud handle in Community to publish scores.
                 </p>
                 <div className="settings-actions">
                   <button
@@ -235,7 +234,7 @@ function SettingsDialog({
               </a>
             </div>
             <h4>Reset local data</h4>
-            <p>This clears your saved runs, records, settings and progress on this device.</p>
+            <p>This clears local runs, progress, friends and queued uploads. Your theme and studio preferences stay in place. Cloud records can return on sync.</p>
             <div className="settings-actions">
               {confirmReset ? (
                 <>
@@ -311,4 +310,3 @@ function SettingsDialog({
 export function SettingsSheet(props: SettingsSheetProps) {
   return props.open ? <SettingsDialog {...props} /> : null;
 }
-

@@ -8,6 +8,8 @@ import {
   type ReactNode,
 } from 'react';
 import { Icon } from '../components/Icon';
+import { MathFormula, MathPrompt, MathText } from '../components/MathText';
+import { BOARD_DURATIONS, PROTOCOLS } from '../engine/community';
 import { createRng } from '../engine/rng';
 import { computeStreaks, toLocalDateKey } from '../engine/scoring';
 import { generateSprintProblem, SPRINT_PRESETS } from '../engine/sprint';
@@ -33,13 +35,6 @@ interface HomeScreenProps {
 
 type CssVars = CSSProperties & Record<`--${string}`, string | number>;
 
-const PROTOCOLS: Record<SessionMode, string> = {
-  sprint: 'Sprint',
-  practice: 'Practice',
-  carry: 'Carry',
-  factoring: 'Factoring',
-  amc: 'AMC',
-};
 
 const GLYPHS = ['+', '−', '×', '÷', '=', '²', '7', '3', '9', '4', '%', '√', '1', '0', '5', '8'];
 const FLOATERS = (() => {
@@ -165,6 +160,7 @@ function LiveDemo({
   mode: SessionMode;
   reduced: boolean;
 }) {
+  const minimal = useArithmaStore().state.prefs.studio.landing === 'minimal';
   const items = useMemo<readonly DemoItem[]>(() => {
     if (mode === 'sprint') {
       const rng = createRng(929);
@@ -229,7 +225,7 @@ function LiveDemo({
 
   useEffect(() => {
     if (reduced || paused) return;
-    const delay = isComplete ? 1800 : typed === 0 ? 1050 : 210;
+    const delay = isComplete ? 2100 : typed === 0 ? 1800 : 245;
     const timer = window.setTimeout(() => {
       if (isComplete) {
         setTyped(0);
@@ -240,6 +236,32 @@ function LiveDemo({
     }, delay);
     return () => window.clearTimeout(timer);
   }, [reduced, paused, isComplete, typed]);
+
+  if (minimal) {
+    const slots = Math.max(2, item.answer.length);
+    const symbols = item.display.split(/([+−×÷])/);
+    const columns = slots + item.display.length + 4;
+    return (
+      <div className="preview-area" data-testid="live-demo">
+        <button type="button" className="demo-control" aria-pressed={paused} disabled={reduced}
+          onClick={() => setPaused(p => !p)}
+          aria-label={reduced ? 'Example problem' : paused ? 'Resume live preview' : 'Pause live preview'}>
+          <span className="equalizer" data-play={!(reduced || paused)} aria-hidden="true"><i/><i/><i/></span>
+          {reduced ? 'Preview' : paused ? 'Paused' : 'Live preview'}
+        </button>
+        <div className="demo-equation" aria-hidden="true"
+          style={{ fontSize: 'min(1em, ' + (148 / columns) + 'vw, ' + (110 / columns) + 'rem)' }}>
+          <span>{symbols.map((part, i) => <span className={i % 2 ? 'text-accent' : ''} key={i}>{part}</span>)}</span>
+          <span className="font-normal text-muted">=</span>
+          <span className="demo-answer" style={{width: slots + 'ch'}}>
+            {shown}
+            {!isComplete && <span className={paused ? 'demo-caret' : 'demo-caret lp-caret'}/>}
+          </span>
+        </div>
+        <p className="sr-only">Example problem. {item.display} equals {item.answer}.</p>
+      </div>
+    );
+  }
 
   return (
     <div className="relative mx-auto w-full max-w-2xl" data-testid="live-demo">
@@ -348,6 +370,8 @@ const SHOWCASE: readonly TrickId[] = [
   'sub-from-power-of-ten',
   'mul-difference-of-squares',
   'div-by-25',
+  'div-by-125',
+  'div-by-37-repdigit',
 ];
 
 function Walkthrough({ reduced }: { reduced: boolean }) {
@@ -404,10 +428,12 @@ function Walkthrough({ reduced }: { reduced: boolean }) {
       <h3 key={trick.id} className="lp-step mt-3 text-xl font-bold text-text sm:text-2xl">
         {trick.title}
       </h3>
-      <p className="mt-1 font-mono text-xs text-muted">{trick.shortFormula}</p>
+      <p className="mt-1 font-mono text-xs text-muted">
+        <MathFormula text={trick.shortFormula} latex={trick.latexFormula} />
+      </p>
 
       <div className="mt-6 font-mono text-3xl font-bold tabular-nums text-text sm:text-4xl">
-        {example.display} ={' '}
+        <MathPrompt text={example.display} /> ={' '}
         <span
           className={`inline-block transition-all duration-300 ${
             showAnswer ? 'translate-y-0 text-accent opacity-100' : 'translate-y-2 opacity-0'
@@ -423,7 +449,7 @@ function Walkthrough({ reduced }: { reduced: boolean }) {
             <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent font-mono text-[11px] font-bold text-accent-fg">
               {i + 1}
             </span>
-            <span className="pt-0.5">{s}</span>
+            <span className="pt-0.5"><MathText text={s} /></span>
           </li>
         ))}
       </ol>
@@ -578,7 +604,7 @@ const MODES: readonly {
     id: 'library',
     key: '2',
     title: 'Trick Library',
-    body: '42 genuine shortcuts across 6 families — each with a recognition cue, formula, worked examples, and fresh samples.',
+    body: `${ALL_TRICKS.length} genuine shortcuts across 6 families — each with a recognition cue, formula, worked examples, and fresh samples.`,
     art: () => <CardsArt />,
   },
   {
@@ -639,7 +665,7 @@ function HeroTelemetry({
   const cards: readonly { label: string; value: string; sub: string; art: ReactNode; dur: string; delay: string }[] = [
     {
       label: hasReal ? 'Personal best' : 'Personal best • 120s',
-      value: bestLabel ?? '87 solved',
+      value: bestLabel ?? (hasReal ? 'No sprints yet' : '87 solved'),
       sub: hasReal ? 'Across saved Sprint configs' : '43.5 PPM • 1,379 ms avg',
       art: <TimerArt />,
       dur: '9s',
@@ -647,8 +673,8 @@ function HeroTelemetry({
     },
     {
       label: 'Trick mastery',
-      value: hasReal ? `${Math.round((masteredCount / 42) * 100)}%` : '73%',
-      sub: hasReal ? `${masteredCount} of 42 mastered` : 'Same Tens, Ones Sum to 10',
+      value: hasReal ? `${Math.round((masteredCount / ALL_TRICKS.length) * 100)}%` : '73%',
+      sub: hasReal ? `${masteredCount} of ${ALL_TRICKS.length} mastered` : 'Same Tens, Ones Sum to 10',
       art: <MasteryArt />,
       dur: '11s',
       delay: '-3s',
@@ -784,17 +810,123 @@ export function HomeScreen({ onNavigate, onStart, reduced }: HomeScreenProps) {
   };
 
   const seconds = target.mode === 'sprint' ? config.durationSeconds : target.setup.timed ? target.setup.durationSeconds : 0;
-  const times = mode === 'amc'
-    ? [0, 120, 300, 600]
-    : [0, 30, 60, 120, 180, 300].filter((n) => (n ? n !== 30 || mode === 'sprint' || mode === 'practice' : mode !== 'sprint'));
+  const times = BOARD_DURATIONS[mode];
+  const minimal = prefs.studio.landing === 'minimal';
 
   const half = Math.ceil(ALL_TRICKS.length / 2);
   const rowA = ALL_TRICKS.slice(0, half);
   const rowB = ALL_TRICKS.slice(half);
 
+  const controls = (
+    <>
+      <div className="protocols" role="group" aria-label="Quick protocol">
+        {(Object.keys(PROTOCOLS) as SessionMode[]).map((id) => (
+          <button type="button" key={id} aria-pressed={id === mode} onClick={() => setMode(id)}>
+            <Icon name={id} size={15} />
+            {PROTOCOLS[id]}
+          </button>
+        ))}
+      </div>
+
+      <div className="quick-settings mt-3">
+        <div role="group" aria-label="Duration">
+          {times.map((n) => (
+            <button key={n} type="button" aria-pressed={n === seconds} onClick={() => chooseTime(n)}>
+              {n ? `${n}s` : 'Free'}
+            </button>
+          ))}
+        </div>
+        {mode === 'sprint' && (
+          <>
+            <span className="quick-divider" aria-hidden="true" />
+            <div role="group" aria-label="Preset">
+              {(['gentle', 'standard', 'heavy'] as const).map((presetId) => (
+                <button
+                  type="button"
+                  className="capitalize"
+                  key={presetId}
+                  aria-pressed={config.presetId === presetId}
+                  onClick={() => setConfig({ presetId, ...SPRINT_PRESETS[presetId] })}
+                >
+                  {presetId}
+                </button>
+              ))}
+              {config.presetId === 'custom' && (
+                <button type="button" aria-pressed="true" onClick={() => onNavigate(mode)}>
+                  Custom
+                </button>
+              )}
+            </div>
+          </>
+        )}
+        <button
+          type="button"
+          className="ml-auto"
+          onClick={() => onNavigate(mode)}
+          aria-label={'Configure ' + PROTOCOLS[mode]}
+          title="Advanced setup"
+        >
+          <Icon name="adjust" size={16} />
+        </button>
+      </div>
+
+    </>
+  );
+  const startButton = (
+    <button
+      type="button"
+      onClick={start}
+      className="group inline-flex min-h-11 items-center gap-2.5 rounded-xl bg-accent px-6 py-2.5 text-sm font-semibold text-accent-fg shadow-md transition-transform duration-200 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98]"
+    >
+      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
+        <path d="M3 2.7a1 1 0 0 1 1.54-.84l9 5.3a1 1 0 0 1 0 1.68l-9 5.3A1 1 0 0 1 3 13.3z" />
+      </svg>
+      Start {PROTOCOLS[mode]}
+      <kbd aria-hidden="true" className="hidden rounded border border-accent-fg/40 px-1.5 py-0.5 font-mono text-[11px] font-medium sm:inline">
+        Enter ↵
+      </kbd>
+    </button>
+  );
+  const progressButton = (
+    <button
+      type="button"
+      onClick={() => onNavigate('stats')}
+      className="today-stats hover:bg-surface/70"
+      title="View progress in Stats"
+    >
+      <span>
+        <Icon name="solved" size={16} />
+        <CountUp to={state.activity[today]?.problems ?? 0} reduced={reduced} /> solved today
+      </span>
+      <span>
+        <Icon name="streak" size={16} />
+        <CountUp to={streak} reduced={reduced} /> day streak
+      </span>
+      <span>
+        <Icon name="level" size={16} />
+        Level <b>{progress.level}</b>
+        <span className="level-meter" aria-hidden="true">
+          <span style={{ transform: `scaleX(${progress.percent / 100})` }} />
+        </span>
+        {progress.earned} XP
+      </span>
+    </button>
+  );
+
   return (
     <div className="relative w-full flex-1 overflow-x-clip">
-      {/* ================= HERO ================= */}
+      {minimal ? (
+        <section className="launcher" aria-label="Mental math studio">
+          <h1 className="sr-only">Arithma · Tactile mental-math studio</h1>
+          <div className="launcher-controls">{controls}</div>
+          <div className="launch-focus">
+            <LiveDemo config={config} mode={mode} reduced={reduced} />
+            {startButton}
+            <p className="mt-4 text-[13px] text-muted">Answers submit automatically as you type.</p>
+          </div>
+          {progressButton}
+        </section>
+      ) : (
       <section
         aria-label="Mental math studio"
         className="relative isolate flex min-h-[calc(100dvh-7rem)] items-center overflow-hidden"
@@ -853,8 +985,8 @@ export function HomeScreen({ onNavigate, onStart, reduced }: HomeScreenProps) {
               className="lp-rise mt-4 max-w-[38rem] text-[clamp(0.95rem,1.2vw,1.15rem)] leading-relaxed text-muted"
               style={{ '--delay': '0.1s' } as CssVars}
             >
-              Tactile mental-math sprints, 42 shortcuts, symbolic factoring, and AMC word sets —
-              with instant auto-submit, keystroke replay, and 127 themes.
+              Tactile mental-math sprints, {ALL_TRICKS.length} shortcuts, symbolic factoring, and AMC word sets —
+              with instant auto-submit, keystroke replay, and 126 built-in themes.
             </p>
 
             {/* Inline Quick-Launch Dock */}
@@ -862,105 +994,21 @@ export function HomeScreen({ onNavigate, onStart, reduced }: HomeScreenProps) {
               className="lp-rise mt-6 rounded-2xl border border-border bg-surface/90 p-3.5 shadow-sm backdrop-blur sm:p-4"
               style={{ '--delay': '0.14s' } as CssVars}
             >
-              <div className="protocols" role="group" aria-label="Quick protocol">
-                {(Object.keys(PROTOCOLS) as SessionMode[]).map((id) => (
-                  <button type="button" key={id} aria-pressed={id === mode} onClick={() => setMode(id)}>
-                    <Icon name={id} size={15} />
-                    {PROTOCOLS[id]}
-                  </button>
-                ))}
-              </div>
-
-              <div className="quick-settings mt-3">
-                <div role="group" aria-label="Duration">
-                  {times.map((n) => (
-                    <button key={n} type="button" aria-pressed={n === seconds} onClick={() => chooseTime(n)}>
-                      {n ? `${n}s` : 'Free'}
-                    </button>
-                  ))}
-                </div>
-                {mode === 'sprint' && (
-                  <>
-                    <span className="quick-divider" aria-hidden="true" />
-                    <div role="group" aria-label="Preset">
-                      {(['gentle', 'standard', 'heavy'] as const).map((presetId) => (
-                        <button
-                          type="button"
-                          className="capitalize"
-                          key={presetId}
-                          aria-pressed={config.presetId === presetId}
-                          onClick={() => setConfig({ presetId, ...SPRINT_PRESETS[presetId] })}
-                        >
-                          {presetId}
-                        </button>
-                      ))}
-                      {config.presetId === 'custom' && (
-                        <button type="button" aria-pressed="true" onClick={() => onNavigate(mode)}>
-                          Custom
-                        </button>
-                      )}
-                    </div>
-                  </>
-                )}
-                <button
-                  type="button"
-                  className="ml-auto"
-                  onClick={() => onNavigate(mode)}
-                  aria-label={'Configure ' + PROTOCOLS[mode]}
-                  title="Advanced setup"
-                >
-                  <Icon name="adjust" size={16} />
-                </button>
-              </div>
-
+              {controls}
               <div className="mt-4 flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  onClick={start}
-                  className="group inline-flex min-h-11 items-center gap-2.5 rounded-xl bg-accent px-6 py-2.5 text-sm font-semibold text-accent-fg shadow-md transition-transform duration-200 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98]"
-                >
-                  <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
-                    <path d="M3 2.7a1 1 0 0 1 1.54-.84l9 5.3a1 1 0 0 1 0 1.68l-9 5.3A1 1 0 0 1 3 13.3z" />
-                  </svg>
-                  Start {PROTOCOLS[mode]}
-                  <kbd aria-hidden="true" className="hidden rounded border border-accent-fg/40 px-1.5 py-0.5 font-mono text-[11px] font-medium sm:inline">
-                    Enter ↵
-                  </kbd>
-                </button>
+                {startButton}
                 <button
                   type="button"
                   onClick={() => onNavigate('library')}
                   className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-border bg-bg px-5 py-2.5 text-sm font-semibold text-text hover:border-accent"
                 >
-                  Explore 42 tricks
+                  Explore {ALL_TRICKS.length} tricks
                 </button>
               </div>
             </div>
 
             <div className="lp-rise mt-4" style={{ '--delay': '0.18s' } as CssVars}>
-              <button
-                type="button"
-                onClick={() => onNavigate('stats')}
-                className="today-stats hover:bg-surface/70"
-                title="View progress in Stats"
-              >
-                <span>
-                  <Icon name="solved" size={16} />
-                  <CountUp to={state.activity[today]?.problems ?? 0} reduced={reduced} /> solved today
-                </span>
-                <span>
-                  <Icon name="streak" size={16} />
-                  <CountUp to={streak} reduced={reduced} /> day streak
-                </span>
-                <span>
-                  <Icon name="level" size={16} />
-                  Level <b>{progress.level}</b>
-                  <span className="level-meter" aria-hidden="true">
-                    <span style={{ transform: `scaleX(${progress.percent / 100})` }} />
-                  </span>
-                  {progress.earned} XP
-                </span>
-              </button>
+              {progressButton}
             </div>
           </div>
 
@@ -978,12 +1026,14 @@ export function HomeScreen({ onNavigate, onStart, reduced }: HomeScreenProps) {
         </div>
       </section>
 
+      )}
+
       {/* ================= STATS BAND ================= */}
       <section aria-label="At a glance" className="w-full border-y border-border bg-surface">
         <div className="stage-px grid w-full grid-cols-2 divide-border py-10 sm:py-12 lg:grid-cols-4 lg:divide-x">
           {[
-            { n: 42, suffix: '', label: 'Mental-math tricks', sub: 'cues, formulas & worked steps' },
-            { n: 127, suffix: '', label: 'WCAG-AA themes', sub: 'light, dark & custom editor' },
+            { n: ALL_TRICKS.length, suffix: '', label: 'Mental-math tricks', sub: 'cues, formulas & worked steps' },
+            { n: 126, suffix: '', label: 'Built-in themes', sub: 'light, dark & custom editor' },
             { n: 100, suffix: '+', label: 'Studio settings', sub: 'caret, audio, HUD & rules' },
             { n: 100, suffix: '%', label: 'Offline & local', sub: 'zero accounts required' },
           ].map((s, i) => (
@@ -1014,7 +1064,9 @@ export function HomeScreen({ onNavigate, onStart, reduced }: HomeScreenProps) {
                         {TRICK_FAMILIES_BY_ID[t.familyId].operationSymbol}
                       </span>
                       <span className="whitespace-nowrap font-medium text-text">{t.title}</span>
-                      <span className="whitespace-nowrap font-mono text-muted">{t.shortFormula}</span>
+                      <span className="whitespace-nowrap font-mono text-muted">
+                        <MathFormula text={t.shortFormula} latex={t.latexFormula} />
+                      </span>
                     </span>
                   ))}
                 </div>
@@ -1034,7 +1086,7 @@ export function HomeScreen({ onNavigate, onStart, reduced }: HomeScreenProps) {
             </h2>
           </div>
           <p className="max-w-lg text-sm text-muted">
-            Sprint to surface your weakest operation, master 42 shortcuts, inspect every keystroke,
+            Sprint to surface your weakest operation, master {ALL_TRICKS.length} shortcuts, inspect every keystroke,
             and compare personal bests offline with friends.
           </p>
         </Reveal>
@@ -1137,7 +1189,7 @@ export function HomeScreen({ onNavigate, onStart, reduced }: HomeScreenProps) {
           <div className="mt-8 flex flex-wrap justify-center gap-3">
             <button
               type="button"
-              onClick={() => onNavigate('sprint')}
+              onClick={() => onStart({ mode: 'sprint', config })}
               className="rounded-xl bg-accent px-7 py-3.5 text-sm font-semibold text-accent-fg shadow-lg transition-transform duration-200 hover:-translate-y-0.5 hover:scale-[1.02]"
             >
               Start your first Sprint →

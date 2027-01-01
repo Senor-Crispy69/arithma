@@ -116,7 +116,14 @@ export type TrickId =
   | 'div-cancel-zeros-factors'
   | 'div-split-dividend'
   | 'div-sequential-factors'
-  | 'div-by-9-and-11-exact';
+  | 'div-by-9-and-11-exact'
+  | 'div-by-125'
+  | 'div-by-15'
+  | 'div-by-50'
+  | 'div-by-75'
+  | 'div-scale-by-2'
+  | 'div-halve-both'
+  | 'div-by-37-repdigit';
 
 export interface WorkedExample {
   display: string;
@@ -139,6 +146,7 @@ export interface TrickDefinition {
   familyId: TrickFamilyId;
   title: string;
   shortFormula: string;
+  latexFormula?: string;
   cue: string;
   explanation: string;
   targetMs: number;

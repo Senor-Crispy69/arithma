@@ -1,5 +1,6 @@
 import { useCapture, useRunControls, type QuickLaunch } from '../hooks/useRunControls';
 import { AnswerSlot } from '../components/AnswerSlot';
+import { MathFormula, MathText } from '../components/MathText';
 import { LiveMetrics, RunResults } from '../components/RunResults';
 import {
   useCallback,
@@ -54,6 +55,7 @@ interface AmcDelta {
 }
 
 interface AmcSummaryData {
+  runId: string;
   solvedCount: number;
   cleanCount: number;
   hintsUsed: number;
@@ -162,6 +164,7 @@ export function AmcScreen({
 
   const setupRef = useRef(setup);
   setupRef.current = setup;
+  const activeLaunch = launch?.target.mode === 'amc' && launch.target.setup === setup ? launch : undefined;
 
   useEffect(() => {
     localMasteryRef.current = state.amcMastery;
@@ -196,7 +199,7 @@ export function AmcScreen({
 
   const beginAmcSet = useCallback(
     (targetSetup: AmcSetup) => {
-      if (!launch?.drill) updatePrefs({ lastAmcSetup: targetSetup });
+      if (!activeLaunch?.drill) updatePrefs({ lastAmcSetup: targetSetup });
       setSetup(targetSetup);
 
       rngRef.current = createRng(readSeedFromUrl());
@@ -230,7 +233,7 @@ export function AmcScreen({
       setElapsedSec(0);
       setPhase('running');
     },
-    [capture, drawNextProblem, updatePrefs, launch],
+    [capture, drawNextProblem, updatePrefs, activeLaunch],
   );
 
   const finishSession = useCallback(() => {
@@ -276,6 +279,7 @@ export function AmcScreen({
     recordPracticeSession(sessionRecord);
     soundEngine.playFinish(state.prefs.sound, false);
     setSummaryData({
+      runId: sessionRecord.id,
       solvedCount: stats.solved,
       cleanCount: stats.clean,
       hintsUsed: stats.hints,
@@ -317,7 +321,7 @@ export function AmcScreen({
   }, [phase, finishSession]);
 
   useRunControls(capture, {
-    prefs: state.prefs, launch, active: phase === 'running',
+    prefs: state.prefs, launch: activeLaunch, active: phase === 'running',
     restart: () => beginAmcSet(setupRef.current), finish: finishSession,
     deadline: setup.timed ? setup.durationSeconds * 1000 : undefined,
   }, problem);
@@ -681,7 +685,8 @@ export function AmcScreen({
                 </div>
 
                 <p className="mt-3 text-xs leading-relaxed text-muted">
-                  {revealRecord.problem.statement} {revealRecord.problem.questionPrompt}
+                  <MathText text={revealRecord.problem.statement} />{' '}
+                  <MathText text={revealRecord.problem.questionPrompt} />
                 </p>
 
                 <div className="mt-3 font-mono text-xl font-bold tabular-nums text-text">
@@ -690,7 +695,7 @@ export function AmcScreen({
 
                 <ol className="mt-3 list-decimal space-y-1.5 pl-4 text-xs leading-relaxed text-text">
                   {revealRecord.problem.workedSteps.map((step, i) => (
-                    <li key={i}>{step}</li>
+                    <li key={i}><MathText text={step} /></li>
                   ))}
                 </ol>
 
@@ -734,13 +739,13 @@ export function AmcScreen({
                     data-testid="amc-problem-statement"
                     className="text-sm leading-relaxed text-text sm:text-base"
                   >
-                    {problem.statement}
+                    <MathText text={problem.statement} />
                   </p>
                   <p
                     data-testid="amc-problem-question"
                     className="mt-2.5 font-semibold text-accent sm:text-base"
                   >
-                    {problem.questionPrompt}
+                    <MathText text={problem.questionPrompt} />
                   </p>
                 </div>
 
@@ -774,7 +779,7 @@ export function AmcScreen({
                     {problem.hintSteps.slice(0, hintsShown).map((step, i) => (
                       <li key={i}>
                         <span className="mr-1.5 font-mono text-accent">{i + 1}.</span>
-                        {step}
+                        <MathText text={step} />
                       </li>
                     ))}
                   </ol>
@@ -852,7 +857,7 @@ export function AmcScreen({
             </p>
             <h1 className="mt-1 text-2xl font-bold text-text">AMC 10/12 Summary</h1>
           </div>
-          <RunResults reason={capture.failure} />
+          <RunResults runId={summaryData.runId} reason={capture.failure} />
 
           <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
             <div className="rounded-lg border border-border bg-surface-2 p-3">
@@ -1116,7 +1121,7 @@ export function AmcScreen({
                         </div>
                         <div className="mt-1 font-medium text-text">{topic.title}</div>
                         <div className="mt-0.5 truncate font-mono text-[10px] text-muted">
-                          {topic.shortCue}
+                          <MathText text={topic.shortCue} />
                         </div>
                       </button>
                     );
@@ -1273,7 +1278,7 @@ export function AmcScreen({
                       className="flex shrink-0 items-center font-mono text-lg font-semibold tracking-tight sm:text-xl"
                     >
                       <span className="whitespace-nowrap">
-                        <span className="text-text">{item.formula}</span>
+                        <span className="text-text"><MathFormula text={item.formula} /></span>
                         <span className="mx-3 text-muted">→</span>
                         <span className="text-accent">{item.tag}</span>
                       </span>

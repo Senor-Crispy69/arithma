@@ -60,4 +60,3 @@ describe('studio settings and color validation', () => {
     expect(read({ ...studio, timerStyle: 'bad' }).ok).toBe(false);
   });
 });
-

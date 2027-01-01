@@ -59,6 +59,7 @@ main .rounded-xl.border { border-radius: var(--panel-radius); }
   line-height: 1;
 }
 .answer-slot:has(#factoring-answer-input) {
+  font-family: var(--studio-code, "KaTeX_Typewriter", "JetBrains Mono Variable", ui-monospace, monospace);
   font-size: calc(var(--answer-scale) * clamp(1.15rem, 5vw, 1.875rem));
 }
 .answer-slot input {
@@ -122,4 +123,3 @@ main .rounded-xl.border { border-radius: var(--panel-radius); }
 [data-pad-style="outlined"] .digit-grid button { background: transparent; border-color: var(--muted); }
 [data-pad-style="flat"] .digit-grid button { border-color: transparent; background: transparent; }
 html .digit-grid button:active { background: var(--accent); color: var(--accent-fg); }
-

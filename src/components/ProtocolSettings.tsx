@@ -146,4 +146,3 @@ export function ProtocolSettings({ prefs, query, update }: ProtocolSettingsProps
     </section>
   );
 }
-
